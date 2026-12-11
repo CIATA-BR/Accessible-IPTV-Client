@@ -142,7 +142,7 @@ jobs:
               matches="$(jq -c --arg actor "$FORGEJO_BOT_LOGIN" --arg topic "$TOPIC" \
                 '.[] | select((.user.login | ascii_downcase) == ($actor | ascii_downcase)
                   and .base.ref == "main"
-                  and ((.head.name // "" | ascii_downcase) == (($actor+"/"+$topic) | ascii_downcase)))' <<< "$batch")" || return 1
+                  and ((.head.label // "" | ascii_downcase) == (($actor+"/"+$topic) | ascii_downcase)))' <<< "$batch")" || return 1
               if [[ -n "$matches" ]]; then printf '%s\n' "$matches"; return 0; fi
             done
             return 1
