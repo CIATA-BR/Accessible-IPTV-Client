@@ -1,0 +1,178 @@
+name: IPTV - Forgejo PR pilot
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Open the Forgejo PR if all checks pass
+        default: false
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+concurrency:
+  group: iptv-forgejo-history-pilot
+  cancel-in-progress: false
+env:
+  FORGEJO_URL: https://git.serrebiradio.com/serrebi/Accessible-IPTV-Client
+  FORGEJO_API: https://git.serrebiradio.com/api/v1/repos/serrebi/Accessible-IPTV-Client
+  TOPIC: ciata-announce-history-save-failure
+  TITLE: Announce playback history save failures
+
+jobs:
+  verify:
+    if: github.repository == 'CIATA-BR/Accessible-IPTV-Client' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    outputs:
+      verified_sha: ${{ steps.validate.outputs.sha }}
+    steps:
+      - name: Check out the reviewed pilot patch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Apply the patch to the current official Forgejo main
+        id: validate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git show HEAD:ops/forgejo/iptv-aviso-historico.patch > "$RUNNER_TEMP/pilot.patch"
+          git -c core.autocrlf=false clone --branch main --single-branch --no-tags "$FORGEJO_URL.git" "$RUNNER_TEMP/iptv-candidate"
+          cd "$RUNNER_TEMP/iptv-candidate"
+          git apply --check "$RUNNER_TEMP/pilot.patch"
+          git apply --index "$RUNNER_TEMP/pilot.patch"
+          expected=$'resume_dialogs.py\ntests/test_resume_library.py'
+          [[ "$(git diff --cached --name-only)" == "$expected" ]]
+          git diff --cached --check
+          # A rerun on the same upstream and patch must create the same commit.
+          base_time="$(git show -s --format=%ct HEAD)"
+          export GIT_AUTHOR_DATE="@$base_time +0000" GIT_COMMITTER_DATE="@$base_time +0000"
+          git -c user.name="CIATA Automation" -c user.email="noreply@github.com" \
+            commit -m "Announce playback history save failures"
+          git branch candidate HEAD
+          printf 'sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Run the project's Windows lint and test gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/iptv-candidate"
+          python -m pip install -r requirements.txt
+          python -m ruff check .
+          python -m pytest -q --ignore=tests/test_player_transport_gui.py \
+            --ignore=tests/test_internal_player.py --ignore=tests/test_app_tts.py \
+            --deselect tests/test_updater.py::test_update_helper_actually_starts_from_a_path_with_a_space
+      - name: Package only the validated commit
+        shell: bash
+        env:
+          VERIFIED_SHA: ${{ steps.validate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/iptv-candidate"
+          [[ "$(git rev-parse refs/heads/candidate)" == "$VERIFIED_SHA" ]]
+          git bundle create "$RUNNER_TEMP/iptv-pilot.bundle" refs/heads/candidate "^$VERIFIED_SHA^"
+          printf 'Validated commit `%s`. No Forgejo credentials used.\n' "$VERIFIED_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: iptv-pilot-candidate
+          path: ${{ runner.temp }}/iptv-pilot.bundle
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: verify
+    if: inputs.publish && github.repository == 'CIATA-BR/Accessible-IPTV-Client' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: forgejo-pilot
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: iptv-pilot-candidate
+          path: ${{ runner.temp }}/iptv-tested
+      - name: Verify the same commit without checking out its files
+        env:
+          VERIFIED_SHA: ${{ needs.verify.outputs.verified_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$VERIFIED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          repo="$RUNNER_TEMP/iptv-publish.git"
+          bundle="$RUNNER_TEMP/iptv-tested/iptv-pilot.bundle"
+          git init --bare "$repo"
+          git -C "$repo" fetch --no-tags "$FORGEJO_URL.git" refs/heads/main:refs/heads/upstream-main
+          git -C "$repo" bundle verify "$bundle"
+          git -C "$repo" fetch --no-tags "$bundle" refs/heads/candidate:refs/heads/candidate
+          [[ "$(git -C "$repo" rev-parse refs/heads/candidate)" == "$VERIFIED_SHA" ]] || {
+            echo "::error::The candidate bundle does not match the tested commit."
+            exit 1
+          }
+          git -C "$repo" merge-base --is-ancestor refs/heads/upstream-main "$VERIFIED_SHA" || {
+            echo "::error::Forgejo main advanced; run the full workflow again."
+            exit 1
+          }
+          [[ "$(git -C "$repo" rev-list --count "refs/heads/upstream-main..$VERIFIED_SHA")" == 1 ]]
+          expected=$'resume_dialogs.py\ntests/test_resume_library.py'
+          [[ "$(git -C "$repo" diff --name-only refs/heads/upstream-main "$VERIFIED_SHA")" == "$expected" ]]
+
+      - name: Open just one Forgejo pull request and verify it
+        env:
+          VERIFIED_SHA: ${{ needs.verify.outputs.verified_sha }}
+          FORGEJO_BOT_LOGIN: ${{ vars.FORGEJO_BOT_LOGIN }}
+          CIATA_FORGEJO_TOKEN: ${{ secrets.CIATA_FORGEJO_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$FORGEJO_BOT_LOGIN" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$ ]] || {
+            echo "::error::Set the FORGEJO_BOT_LOGIN environment variable."
+            exit 1
+          }
+          test -n "$CIATA_FORGEJO_TOKEN" || { echo "::error::Missing CIATA_FORGEJO_TOKEN."; exit 1; }
+
+          find_pr() {
+            local page batch matches
+            for page in {1..40}; do
+              batch="$(curl --fail --silent --show-error --max-time 15 \
+                "$FORGEJO_API/pulls?state=all&limit=50&page=$page")" || return 1
+              jq -e 'type == "array"' <<< "$batch" >/dev/null || return 1
+              if [[ "$(jq length <<< "$batch")" == 0 ]]; then
+                return 0
+              fi
+              matches="$(jq -c --arg actor "$FORGEJO_BOT_LOGIN" --arg topic "$TOPIC" \
+                '.[] | select((.user.login | ascii_downcase) == ($actor | ascii_downcase)
+                  and .base.ref == "main"
+                  and ((.head.label // "" | ascii_downcase) == (($actor+"/"+$topic) | ascii_downcase)))' <<< "$batch")" || return 1
+              if [[ -n "$matches" ]]; then printf '%s\n' "$matches"; return 0; fi
+            done
+            return 1
+          }
+
+          report() {
+            local pr="$1" link
+            [[ "$(jq -r .state <<< "$pr")" == open ]] || { echo "::error::This pilot PR is already closed."; exit 1; }
+            [[ "$(jq -r .head.sha <<< "$pr")" == "$VERIFIED_SHA" ]] || {
+              echo "::error::An existing pilot PR has a different commit; not overwriting it."
+              exit 1
+            }
+            link="$(jq -r .html_url <<< "$pr")"
+            [[ "$link" == "$FORGEJO_URL/pulls/"* && "${link##*/}" =~ ^[0-9]+$ ]]
+            printf 'Forgejo PR: %s\n' "$link" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          existing="$(find_pr)"
+          if [[ -n "$existing" ]]; then report "$existing"; exit 0; fi
+
+          askpass="$(mktemp)"
+          trap 'rm -f "$askpass"' EXIT
+          printf '%s\n' '#!/bin/sh' 'case "$1" in *Username*) printf "%s\n" "$FORGEJO_BOT_LOGIN";; *Password*) printf "%s\n" "$CIATA_FORGEJO_TOKEN";; *) exit 1;; esac' > "$askpass"
+          chmod 700 "$askpass"
+          GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 LC_ALL=C \
+            git -C "$RUNNER_TEMP/iptv-publish.git" -c credential.helper= push "$FORGEJO_URL.git" \
+            "$VERIFIED_SHA:refs/for/main/$TOPIC" -o "title=$TITLE"
+          created="$(find_pr)"
+          [[ -n "$created" ]] || {
+            echo "::error::Push returned success but the PR was not confirmed. Check Forgejo before retrying."
+            exit 1
+          }
+          report "$created"
