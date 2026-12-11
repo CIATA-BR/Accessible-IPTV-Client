@@ -1,0 +1,173 @@
+name: IPTV - Forgejo PR pilot
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Source branch in CIATA-BR/Accessible-IPTV-Client (ciata/*)
+        default: ciata/announce-history-save-failure
+        required: true
+        type: string
+      publish:
+        description: Open the Forgejo PR if all checks pass
+        default: false
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+concurrency:
+  group: iptv-forgejo-history-pilot
+  cancel-in-progress: false
+env:
+  FORGEJO_URL: https://git.serrebiradio.com/serrebi/Accessible-IPTV-Client
+  FORGEJO_API: https://git.serrebiradio.com/api/v1/repos/serrebi/Accessible-IPTV-Client
+  TOPIC: ciata-announce-history-save-failure
+  TITLE: Announce playback history save failures
+  SOURCE_BRANCH: ${{ inputs.branch }}
+
+jobs:
+  verify:
+    if: github.repository == 'CIATA-BR/Accessible-IPTV-Client' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    outputs:
+      verified_sha: ${{ steps.validate.outputs.sha }}
+    steps:
+      - name: Validate branch input
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_BRANCH" =~ ^ciata/[a-z0-9][a-z0-9._-]{0,79}$ ]]
+          git check-ref-format "refs/heads/$SOURCE_BRANCH"
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/heads/${{ inputs.branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate candidate against the official Forgejo main
+        id: validate
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags "$FORGEJO_URL.git" refs/heads/main:refs/remotes/forgejo/main
+          base=refs/remotes/forgejo/main
+          git merge-base --is-ancestor "$base" HEAD || {
+            echo "::error::Rebase the candidate onto the current Forgejo main and run again."
+            exit 1
+          }
+          [[ "$(git rev-list --count "$base"..HEAD)" == 1 ]]
+          expected=$'resume_dialogs.py\ntests/test_resume_library.py'
+          [[ "$(git diff --name-only "$base" HEAD)" == "$expected" ]]
+          git diff --check "$base" HEAD
+          printf 'sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Run the project's Windows lint and test gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt
+          python -m ruff check .
+          python -m pytest -q --ignore=tests/test_player_transport_gui.py \
+            --ignore=tests/test_internal_player.py --ignore=tests/test_app_tts.py \
+            --deselect tests/test_updater.py::test_update_helper_actually_starts_from_a_path_with_a_space
+      - name: Report validated commit
+        shell: bash
+        env:
+          VERIFIED_SHA: ${{ steps.validate.outputs.sha }}
+        run: printf 'Validated commit `%s`. No credentials used.\n' "$VERIFIED_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: verify
+    if: inputs.publish && github.repository == 'CIATA-BR/Accessible-IPTV-Client' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: forgejo-pilot
+    permissions: {}
+    steps:
+      - name: Verify the same commit without checking out its files
+        env:
+          VERIFIED_SHA: ${{ needs.verify.outputs.verified_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$VERIFIED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SOURCE_BRANCH" =~ ^ciata/[a-z0-9][a-z0-9._-]{0,79}$ ]]
+          git check-ref-format "refs/heads/$SOURCE_BRANCH"
+          repo="$RUNNER_TEMP/iptv-publish.git"
+          git init --bare "$repo"
+          git -C "$repo" fetch --no-tags https://github.com/CIATA-BR/Accessible-IPTV-Client.git \
+            "refs/heads/$SOURCE_BRANCH:refs/heads/candidate"
+          git -C "$repo" fetch --no-tags "$FORGEJO_URL.git" refs/heads/main:refs/heads/upstream-main
+          [[ "$(git -C "$repo" rev-parse refs/heads/candidate)" == "$VERIFIED_SHA" ]] || {
+            echo "::error::The source branch moved; run the full workflow again."
+            exit 1
+          }
+          git -C "$repo" merge-base --is-ancestor refs/heads/upstream-main "$VERIFIED_SHA" || {
+            echo "::error::Forgejo main advanced; update the candidate and run the full workflow again."
+            exit 1
+          }
+          [[ "$(git -C "$repo" rev-list --count "refs/heads/upstream-main..$VERIFIED_SHA")" == 1 ]]
+          expected=$'resume_dialogs.py\ntests/test_resume_library.py'
+          [[ "$(git -C "$repo" diff --name-only refs/heads/upstream-main "$VERIFIED_SHA")" == "$expected" ]]
+
+      - name: Open just one Forgejo pull request and verify it
+        env:
+          VERIFIED_SHA: ${{ needs.verify.outputs.verified_sha }}
+          FORGEJO_BOT_LOGIN: ${{ vars.FORGEJO_BOT_LOGIN }}
+          CIATA_FORGEJO_TOKEN: ${{ secrets.CIATA_FORGEJO_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$FORGEJO_BOT_LOGIN" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$ ]] || {
+            echo "::error::Set the FORGEJO_BOT_LOGIN environment variable."
+            exit 1
+          }
+          test -n "$CIATA_FORGEJO_TOKEN" || { echo "::error::Missing CIATA_FORGEJO_TOKEN."; exit 1; }
+
+          find_pr() {
+            local page batch matches
+            for page in {1..40}; do
+              batch="$(curl --fail --silent --show-error --max-time 15 \
+                "$FORGEJO_API/pulls?state=all&limit=50&page=$page")" || return 1
+              jq -e 'type == "array"' <<< "$batch" >/dev/null || return 1
+              if [[ "$(jq length <<< "$batch")" == 0 ]]; then
+                return 0
+              fi
+              matches="$(jq -c --arg actor "$FORGEJO_BOT_LOGIN" --arg topic "$TOPIC" \
+                '.[] | select((.user.login | ascii_downcase) == ($actor | ascii_downcase)
+                  and .base.ref == "main"
+                  and ((.head.name // "" | ascii_downcase) == (($actor+"/"+$topic) | ascii_downcase)))' <<< "$batch")" || return 1
+              if [[ -n "$matches" ]]; then printf '%s\n' "$matches"; return 0; fi
+            done
+            return 1
+          }
+
+          report() {
+            local pr="$1" link
+            [[ "$(jq -r .state <<< "$pr")" == open ]] || { echo "::error::This pilot PR is already closed."; exit 1; }
+            [[ "$(jq -r .head.sha <<< "$pr")" == "$VERIFIED_SHA" ]] || {
+              echo "::error::An existing pilot PR has a different commit; not overwriting it."
+              exit 1
+            }
+            link="$(jq -r .html_url <<< "$pr")"
+            [[ "$link" == "$FORGEJO_URL/pulls/"* && "${link##*/}" =~ ^[0-9]+$ ]]
+            printf 'Forgejo PR: %s\n' "$link" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          existing="$(find_pr)"
+          if [[ -n "$existing" ]]; then report "$existing"; exit 0; fi
+
+          askpass="$(mktemp)"
+          trap 'rm -f "$askpass"' EXIT
+          printf '%s\n' '#!/bin/sh' 'case "$1" in *Username*) printf "%s\n" "$FORGEJO_BOT_LOGIN";; *Password*) printf "%s\n" "$CIATA_FORGEJO_TOKEN";; *) exit 1;; esac' > "$askpass"
+          chmod 700 "$askpass"
+          GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0 LC_ALL=C \
+            git -C "$RUNNER_TEMP/iptv-publish.git" -c credential.helper= push "$FORGEJO_URL.git" \
+            "$VERIFIED_SHA:refs/for/main/$TOPIC" -o "title=$TITLE"
+          created="$(find_pr)"
+          [[ -n "$created" ]] || {
+            echo "::error::Push returned success but the PR was not confirmed. Check Forgejo before retrying."
+            exit 1
+          }
+          report "$created"
