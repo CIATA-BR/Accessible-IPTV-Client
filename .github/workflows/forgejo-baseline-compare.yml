@@ -1,0 +1,58 @@
+name: IPTV upstream baseline comparison
+on:
+  push:
+    branches: [ops/forgejo-baseline-20261211]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    env:
+      BASE: 64efe0f2a4b12855d00b63e7246f5bc87a1a44e6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Prepare original and patched copies at the exact pilot base
+        id: setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          git show HEAD:ops/forgejo/iptv-aviso-historico.patch > "$RUNNER_TEMP/iptv.patch"
+          git -c core.autocrlf=false clone --no-tags https://git.serrebiradio.com/serrebi/Accessible-IPTV-Client.git "$RUNNER_TEMP/iptv-baseline"
+          cd "$RUNNER_TEMP/iptv-baseline"
+          git switch --detach "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/iptv-candidate" "$BASE"
+          git -C "$RUNNER_TEMP/iptv-candidate" apply --check "$RUNNER_TEMP/iptv.patch"
+          git -C "$RUNNER_TEMP/iptv-candidate" apply "$RUNNER_TEMP/iptv.patch"
+          python -m pip install -r requirements.txt
+      - name: Run the three failing tests without the patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/iptv-baseline"
+          python -m pytest -q --tb=short -rA \
+            tests/test_planning_tools_20261116.py::test_current_hungarian_release_notes_have_no_untranslated_entries \
+            tests/test_recording_guide_changes.py::test_current_release_note_is_compiled_in_hungarian \
+            tests/test_recording_regressions_11525.py::test_main_window_recording_writes_readable_media_with_real_ffmpeg
+      - name: Run the same three tests with the patch
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/iptv-candidate"
+          python -m pytest -q --tb=short -rA \
+            tests/test_planning_tools_20261116.py::test_current_hungarian_release_notes_have_no_untranslated_entries \
+            tests/test_recording_guide_changes.py::test_current_release_note_is_compiled_in_hungarian \
+            tests/test_recording_regressions_11525.py::test_main_window_recording_writes_readable_media_with_real_ffmpeg
+      - name: Run the playback history regression tests
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/iptv-candidate"
+          python -m pytest -q --tb=short tests/test_resume_library.py
