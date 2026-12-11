@@ -1,0 +1,106 @@
+diff --git a/resume_dialogs.py b/resume_dialogs.py
+index f8994cc..7160ec0 100644
+--- a/resume_dialogs.py
++++ b/resume_dialogs.py
+@@ -170,6 +170,12 @@ class ContinueWatchingDialog(wx.Dialog):
+             self._closed = True
+             self.EndModal(wx.ID_OK)
+ 
++    def _report_save_failure(self):
++        status = _("Could not save playback history changes.")
++        self.status.SetLabel(status)
++        self.list.SetFocus()
++        live_announce.speak(status)
++
+     def _write(self, entries):
+         persist = getattr(self.save_entries, 'persist', None)
+         if persist is not None:
+@@ -190,8 +196,8 @@ class ContinueWatchingDialog(wx.Dialog):
+                     return
+                 self._busy = False
+                 if error:
+-                    self.status.SetLabel(_("Could not save playback history changes."))
+                     self._update_buttons()
++                    self._report_save_failure()
+                 else:
+                     self._generation += 1
+                     self._refresh()
+@@ -216,7 +222,7 @@ class ContinueWatchingDialog(wx.Dialog):
+             if result is False:
+                 raise OSError('history save refused')
+         except Exception:
+-            self.status.SetLabel(_("Could not save playback history changes."))
++            self._report_save_failure()
+             return False
+         self._generation += 1
+         self._refresh()
+diff --git a/tests/test_resume_library.py b/tests/test_resume_library.py
+index 6a0e02a..aab1ffc 100644
+--- a/tests/test_resume_library.py
++++ b/tests/test_resume_library.py
+@@ -262,7 +262,7 @@ def test_choice_dialog_maps_escape_to_cancel_and_has_explicit_beginning_label(mo
+ def dialog_model():
+     import datetime
+     cls, env = extract_class('resume_dialogs.py', 'ContinueWatchingDialog',
+-        ['_checked', '_remove', '_clear', '_write', '_close', '_start_check', '_on_destroy'], {
++        ['_checked', '_remove', '_clear', '_write', '_report_save_failure', '_close', '_start_check', '_on_destroy'], {
+             'playback_resume': resume, 'wx': SimpleNamespace(ID_OK=1, ID_CANCEL=2),
+             'datetime': datetime, 'live_announce': SimpleNamespace(speak=lambda text: None),
+         })
+@@ -311,6 +311,56 @@ def test_cancelled_remove_clear_and_failed_save_keep_progress():
+     assert key in instance.config['playback_bookmarks']
+ 
+ 
++@pytest.mark.parametrize("mode", ["sync_false", "sync_error", "async_error", "async_closed"])
++def test_failed_history_save_announces_once_and_preserves_progress(mode):
++    instance, env, _ = dialog_model()
++    before = copy.deepcopy(instance.config)
++    events = []
++    callbacks = []
++    writing = []
++    message = "Could not save playback history changes."
++
++    instance.status.SetLabel = lambda text: events.append(("status", text))
++    instance.list.SetFocus = lambda: events.append(("focus", None))
++    env["live_announce"].speak = lambda text: events.append(("speech", text))
++
++    def fail(*args):
++        raise OSError("disk full")
++
++    if mode.startswith("async"):
++        env["threading"] = SimpleNamespace(
++            Thread=lambda target, **kwargs: SimpleNamespace(start=target),
++        )
++        env["wx"].CallAfter = lambda callback, *args: callbacks.append((callback, args))
++        instance.save_entries = SimpleNamespace(
++            persist=fail,
++            applied=lambda *args: pytest.fail("failed save must not be applied"),
++            writing=lambda key, active: writing.append((key, active)),
++        )
++        instance._update_buttons = lambda: events.append(("busy", instance._busy))
++
++        assert instance._write({})
++        assert events == [("busy", True)] and len(callbacks) == 1
++        instance._closed = mode == "async_closed"
++        callback, args = callbacks.pop()
++        callback(*args)
++        assert writing == [("playback_bookmarks", True), ("playback_bookmarks", False)]
++        if instance._closed:
++            assert events == [("busy", True)]
++        else:
++            assert not instance._busy
++            assert events[:2] == [("busy", True), ("busy", False)]
++            events = events[2:]
++    else:
++        instance.save_entries = fail if mode == "sync_error" else lambda *args: False
++        assert not instance._write({})
++
++    if not instance._closed:
++        assert events == [("status", message), ("focus", None), ("speech", message)]
++    assert instance.config == before
++    assert instance._generation == 1
++
++
+ def test_accepted_beginning_handoff_cannot_resurrect_deleted_progress_on_session_stop():
+     instance, _, saved, _, config = frame(False)
+     item = {'kind': 'movie', 'url': 'https://example.invalid/movie/test/1.mp4'}
