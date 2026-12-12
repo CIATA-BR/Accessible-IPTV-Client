@@ -1,5 +1,6 @@
 """Store limits, HTTP capability boundaries and real shared TS source tests."""
 from pathlib import Path
+import threading
 import urllib.error
 import urllib.request
 import pytest
@@ -41,6 +42,49 @@ def test_time_window_preserves_absolute_positions_after_eviction(tmp_path):
         window.publish(manifest(max(0, i - 2), i))
     assert [(r.sequence, r.start, r.end) for r in window.snapshot()] == [(3, 6, 8), (4, 8, 10)]
     assert window.used == 376
+
+
+def test_history_snapshot_is_available_during_a_slow_segment_write(tmp_path):
+    window = DiskWindow(tmp_path)
+    segment(window, 0)
+    window.publish(manifest(0, 0))
+    old_history = window.snapshot()
+    window.begin('seg-000000001.ts')
+    name, handle, size = window._active
+    writing, release, received = threading.Event(), threading.Event(), threading.Event()
+    snapshots = []
+
+    class SlowFile:
+        def write(self, data):
+            writing.set()
+            release.wait(5)
+            return handle.write(data)
+
+        def close(self):
+            handle.close()
+
+    window._active = name, SlowFile(), size
+    writer = threading.Thread(target=window.append, args=(b'x' * 188,))
+    def read_history():
+        snapshots.append(window.snapshot())
+        received.set()
+
+    reader = threading.Thread(target=read_history)
+    writer.start()
+    try:
+        assert writing.wait(2)
+        reader.start()
+        assert received.wait(1), "position polling waited for the disk writer"
+        assert snapshots == [old_history]
+    finally:
+        release.set()
+        writer.join()
+        if reader.ident is not None:
+            reader.join()
+        window.finish()
+    window.publish(manifest(0, 1))
+    assert [row.sequence for row in window.snapshot()] == [0, 1]
+    assert [row.sequence for row in old_history] == [0]
 
 
 @pytest.mark.parametrize('payload', [b'bad', manifest(0, 0, 'nan'), manifest(0, 0, -1),
@@ -107,6 +151,38 @@ def test_recording_lease_and_protected_cursor_outlive_player_seeks_and_stop():
         registry.close()
 
 
+def test_recording_cannot_take_a_buffer_after_the_last_reader_releases_it(monkeypatch):
+    session, registry = LiveBufferSession(max_bytes=65536), LiveBufferRegistry()
+    source = "https://example.invalid/live"
+    closing, resume_cleanup = threading.Event(), threading.Event()
+    close = session.close
+
+    def slow_close():
+        closing.set()
+        resume_cleanup.wait(5)
+        close()
+
+    monkeypatch.setattr(session, "close", slow_close)
+    try:
+        segment(session.window, 0)
+        session.window.publish(manifest(0, 0))
+        registry.put(source, {}, session)
+        player = threading.Thread(target=session.release)
+        player.start()
+        try:
+            assert closing.wait(2)
+            with pytest.raises(BufferError, match="still closing"):
+                registry.recording_input(source, {})
+            assert session.lease_count == 0
+        finally:
+            resume_cleanup.set()
+            player.join()
+        assert session._shutdown_finished.is_set()
+        assert registry.recording_input(source, {}) == (source, {}, None)
+    finally:
+        registry.close()
+
+
 def test_hls_master_selects_one_variant_and_preserves_headers(monkeypatch):
     from io import BytesIO
     from live_buffer import resolve_hls_input
@@ -164,6 +240,8 @@ def test_unsupported_codec_warning_prevents_silent_subtitle_loss():
 
 
 def test_real_recording_rewind_and_player_stop_share_one_provider_get(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import buffer_clip
     import http.server
     import shutil
     import subprocess
@@ -218,13 +296,24 @@ def test_real_recording_rewind_and_player_stop_share_one_provider_get(tmp_path, 
             result = subprocess.check_output([ffprobe, '-v', 'error', '-select_streams', 'v:0',
                 '-read_intervals', '%+#1', '-show_entries', 'packet=pts_time', '-of', 'json', input_url], timeout=10)
             return float(json.loads(result)['packets'][0]['pts_time'])
-        assert abs(first_pts(local) - first_pts(str(source)) - chosen.start) < 0.5
         recording = manager.start(url, 'Buffered recording', 'provider_mkv', headers,
                                   str(tmp_path / 'recordings'), duration=1)
         assert recording.url.startswith(session.origin)
         assert recording.key == url  # public identity must not become a private loopback cursor
-        session.release()
+        selected = buffer_clip.select_segments(session.window.snapshot(), 3)
+        clip = tmp_path / 'last-seconds.ts'
+        # Read the player's local URL and capture from the live edge while exporting older segments.
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            playback = workers.submit(subprocess.check_output, [ffmpeg, '-v', 'error', '-i', local,
+                                      '-t', '1', '-map', '0:a:0', '-f', 's16le', '-'], timeout=16)
+            saved = workers.submit(buffer_clip.save, session.window, selected, clip, ffmpeg, 0)
+            assert len(playback.result(timeout=18)) >= 48000
+            saved.result(timeout=16)
+        assert abs(first_pts(local) - first_pts(str(source)) - chosen.start) < 0.5
+        assert abs(first_pts(str(clip)) - first_pts(str(source))) < 0.5
+        # The recording may already have released its lease while both files were read.
         assert not session._closed.is_set()
+        session.release()
         assert recording.process.wait(timeout=15) == 0
         deadline = time.monotonic() + 8
         while recording.buffer_lease is not None and time.monotonic() < deadline:
@@ -251,3 +340,61 @@ def test_playlist_reload_target_does_not_shrink_and_large_gop_change_fails_visib
     segment(window, 2)
     window.publish(manifest(2, 2, 10))
     assert window.error and window.target_duration == 3
+
+
+@pytest.mark.parametrize("operation", ["retired cache", "recording cursor"])
+def test_live_buffer_ownership_checks_remain_available_during_slow_disk_work(operation):
+    from threading import Event, Thread
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    entered, release, lookup_complete = Event(), Event(), Event()
+    registry = LiveBufferRegistry()
+    source = "http://example.invalid/station"
+    errors = []
+    def blocked(*_args, **_kwargs):
+        entered.set()
+        if not release.wait(5):
+            raise TimeoutError("test did not release the blocked disk operation")
+        return "http://localhost/view/ticket/index.m3u8", None
+
+    old = SimpleNamespace(cleanup_failed=False, _shutdown_finished=Event(), _closed=Event(),
+                          _temp=SimpleNamespace(cleanup=blocked), close=Mock(),
+                          window=SimpleNamespace(error=None), acquire=Mock(), cursor=blocked)
+    replacement = SimpleNamespace(cleanup_failed=False, _shutdown_finished=Event(), _closed=Event(),
+                                  close=Mock())
+    registry.put(source, {}, old)
+    if operation == "retired cache":
+        old.cleanup_failed = True
+        old._closed.set()
+        old._shutdown_finished.set()
+
+    def background():
+        try:
+            if operation == "retired cache":
+                registry.put(source, {}, replacement)
+            else:
+                assert registry.recording_input(source)[0] == "http://localhost/view/ticket/index.m3u8"
+        except Exception as error:
+            errors.append(error)
+    reader_results = []
+    def read():
+        reader_results.append(registry.find(source))
+        lookup_complete.set()
+    worker = Thread(target=background, daemon=True)
+    reader = Thread(target=read, daemon=True)
+    worker.start()
+    try:
+        assert entered.wait(2)
+        reader.start()
+        assert lookup_complete.wait(2), "ownership lookup waited for disk work under the registry lock"
+        assert reader_results == [None if operation == "retired cache" else old]
+    finally:
+        release.set()
+        worker.join(timeout=5)
+        if reader.ident is not None:
+            reader.join(timeout=5)
+        registry.close()
+    assert not errors
+    if operation == "retired cache":
+        assert registry.find(source) is replacement

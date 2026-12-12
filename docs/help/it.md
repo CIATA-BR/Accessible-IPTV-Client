@@ -71,7 +71,7 @@ L'elenco delle categorie contiene i gruppi di canali delle playlist. Le sue prim
 
 ### Ricerca {#search}
 
-Digitare nel campo Cerca per filtrare l'elenco dei canali, poi premere Invio o Tab per applicare il filtro e proseguire. Cercare in Tutti i canali interroga anche la guida ai programmi, quindi una ricerca per titolo di trasmissione può elencare i canali che la trasmettono. Svuotare il campo e premere Invio per rivedere tutta la categoria.
+Digitare il nome del canale, anche parziale, e premere Invio o Tab. Svuotare il campo e premere Invio per visualizzare nuovamente l’intera categoria. Per cercare per titolo un programma in onda, premere Ctrl+W e usare il filtro.
 
 ### L'elenco dei canali {#channel-list}
 
@@ -102,6 +102,8 @@ I preferiti sono salvati per provider e canale, non per indirizzo di flusso: sop
 
 Visualizza > Guardati di recente elenca i canali riprodotti. Visualizza > Canale precedente (Ctrl+0) torna al canale guardato prima di questo.
 
+Negli elenchi dei preferiti puoi esportare un solo elenco mantenendo l’ordine dei canali, senza indirizzi dei flussi né credenziali. Importalo sull’altro computer con un nuovo nome. Verifica gli abbinamenti e scegli il canale locale in caso di ambiguità. Le voci da associare mantengono la posizione e possono essere completate in seguito.
+
 ## Video on demand {#video-on-demand}
 
 Visualizza > Video on demand (film && serie) cambia l'elenco delle categorie dai canali in diretta ai film e alle serie del provider. Le categorie si chiamano Movies o Series seguiti dalla categoria del provider. Scegliere una serie elenca i suoi episodi in ordine di stagione ed episodio. Premere Invio per riprodurre un film o un episodio.
@@ -111,6 +113,10 @@ Visualizza > TV in diretta && Replay torna ai canali in diretta. Il campo di ric
 Il video on demand funziona meglio con gli account Xtream Codes, che descrivono bene il loro catalogo. Per le semplici playlist M3U il programma riconosce film e serie dai nomi dei gruppi e dalla numerazione degli episodi.
 
 Lettore > Riproduci automaticamente l’episodio successivo è disattivato per impostazione predefinita. Se attivato, un episodio terminato normalmente avvia un conto alla rovescia di dieci secondi per quello successivo identificato. Riproduci ora parte subito; Annulla o Escape interrompe la continuazione. Un arresto manuale o un errore anticipato non la avvia. Cambiare riproduzione o elenco annulla una continuazione non più valida; senza un episodio successivo inequivocabile, la riproduzione termina.
+
+Riproduzione > Episodio precedente (Ctrl+PagSu) ed Episodio successivo (Ctrl+PagGiù) cambiano episodio nella serie attuale. Le scorciatoie sono configurabili. La riproduzione continua durante la ricerca. Un episodio assente o ambiguo non provoca cambiamenti. Una nuova riproduzione o una modifica della playlist invalida la ricerca precedente.
+
+Continua a guardare permette di scegliere il tipo: video su richiesta o registrazioni. Le posizioni locali sono salvate separatamente. Il controllo cerca in background solo nelle cartelle configurate e richiede percorso e caratteristiche del file corrispondenti. I file mancanti o sostituiti non vengono riprodotti. Rimozione e cancellazione delle posizioni interessano solo il tipo selezionato.
 
 ## Gestione playlist {#playlist-manager}
 
@@ -164,6 +170,8 @@ Se una guida importata non compare per un canale, controllare che una delle sorg
 
 ### In onda ora {#whats-on-now}
 
+Nella guida ai programmi per orario, inserire la data e l’ora locali. Scegliere tutti i canali, i preferiti o un elenco con nome, quindi Mostra programmi. Ogni riga indica canale, titolo, inizio e fine. Per il programma selezionato è possibile pianificare una registrazione o un promemoria.
+
 File > In onda ora (Ctrl+W) elenca ogni trasmissione in onda adesso su tutti i canali, come "trasmissione - canale".
 
 - Digitare lettere salta alla prima trasmissione che inizia con esse.
@@ -172,6 +180,8 @@ File > In onda ora (Ctrl+W) elenca ogni trasmissione in onda adesso su tutti i c
 - Programma registrazione, o il menu della trasmissione, ne programma la registrazione.
 - Escape chiude la finestra.
 
+Nella guida per orario, seleziona una trasmissione e apri Dettagli del programma per leggere la descrizione, il titolo e il numero dell’episodio, se disponibili. Esc riporta alla riga selezionata.
+
 ### Guida del canale (Visualizza EPG) {#channel-epg}
 
 Visualizza EPG…, nel menu di un canale, elenca le trasmissioni di quel canale da quella in onda fino a dove arriva la guida. La trasmissione in onda viene prima.
@@ -179,6 +189,12 @@ Visualizza EPG…, nel menu di un canale, elenca le trasmissioni di quel canale 
 - Tab alterna tra l'elenco e la descrizione della trasmissione evidenziata.
 - Il tasto applicazioni o Shift+F10 su una trasmissione offre Programma registrazione.
 - Escape chiude la finestra.
+
+Il promemoria offre Ricorda di nuovo tra 5 minuti e, prima dell’inizio, Ricorda all’inizio del programma. Il rinvio viene salvato e mantenuto dopo il riavvio; deve precedere la fine del programma. Chiudi conferma l’avviso. L’applicazione deve rimanere aperta; questi promemoria non riattivano il computer.
+
+Esporta nel calendario, nel menu contestuale di un programma o per un promemoria selezionato, salva un file .ics. Include titolo, canale e orari di inizio e fine in UTC, visualizzabili nel fuso del calendario. Non pianifica registrazioni o riattivazioni del computer e non avvia la riproduzione.
+
+Nei promemoria dei programmi, consultare le modifiche alla guida per confrontare l’orario precedente con quello nuovo e confermare il cambiamento. Per un avviso rinviato è possibile mantenere il rinvio rispetto al nuovo inizio o ripristinare il consueto anticipo. Selezionare la casella di notifica per ricevere avvisi dopo gli aggiornamenti della guida.
 
 ## Replay {#catch-up}
 
@@ -235,6 +251,8 @@ Disattiva / Riattiva audio silenzia il lettore integrato senza sospendere riprod
 
 Nel menu Riproduzione del lettore integrato, Aggiungi segnalibro con nome salva la posizione corrente di contenuti su richiesta o registrazioni locali. Sono necessari lo spostamento nella riproduzione e una durata nota. Segnalibri con nome mostra quelli del contenuto attuale: Invio o Vai al segnalibro raggiunge la posizione; Rinomina ed Elimina gestiscono la voce selezionata. I nomi devono essere unici all’interno del contenuto. Sono disponibili fino a 1000 segnalibri complessivi, separati dalla posizione di ripresa automatica.
 
+Con il buffer locale attivo, Riproduzione > Salva gli ultimi minuti crea un nuovo file MPEG-TS. Indica la durata in secondi e scegli un nome per il file. Vengono salvati segmenti interi, quindi l’estratto può iniziare un po’ prima. Puoi annullare l’esportazione.
+
 ### Tracce audio {#audio-tracks}
 
 I canali possono portare più tracce audio, come altre lingue o audiodescrizione. Premere A per passare alla traccia successiva, usare Riproduzione > Traccia audio, o Tab fino a Scegli traccia audio, che nomina sempre la traccia in riproduzione.
@@ -243,9 +261,18 @@ Una traccia scelta è ricordata per quel canale e torna la volta successiva. Per
 
 ### Lettura dei sottotitoli {#subtitle-speech}
 
+Durante la riproduzione di una registrazione MKV locale, nel menu di riproduzione scegli **Leggi ad alta voce una traccia di sottotitoli incorporata**, poi seleziona la lingua e la traccia. Se la lettura dei sottotitoli è attiva, il testo viene letto in sincronia con la registrazione. Puoi riascoltare il sottotitolo attuale o il precedente. Le tracce basate su immagini sono segnalate. La lettura termina quando cambi sorgente dei sottotitoli o interrompi la riproduzione.
+
 Il testo dei sottotitoli appare nel video quando lo stream lo fornisce. Riproduzione > Carica file sottotitoli accetta un file di sottotitoli esterno. Attiva Riproduzione > Leggi i sottotitoli ad alta voce (Maiusc+S) e la voce selezionata leggerà ogni sottotitolo di un file SRT, ASS, SSA o WebVTT caricato non appena compare, anche con la finestra del lettore nascosta. Il sottotitolo corrente è mostrato anche come testo alla fine dei controlli del lettore. Il lettore integrato non può ancora leggere ad alta voce i sottotitoli inclusi nello stream.
 
 Riproduzione > Leggi il sottotitolo attuale (C) legge il sottotitolo sullo schermo, o l'ultimo mostrato se sullo schermo non ce n'è nessuno. Riproduzione > Sottotitolo precedente (Pag su) e Sottotitolo successivo (Pag giù) scorrono i sottotitoli già mostrati, così puoi riascoltare una riga che ti è sfuggita. Non leggono mai oltre la riproduzione e funzionano sia con Leggi i sottotitoli ad alta voce attivo sia disattivato. In Windows, Opzioni > Lettura dei sottotitoli > Velocità della voce dell’applicazione… consente di scegliere un valore da -10 a 10; 0 è normale. Non modifica la velocità del contenuto né le impostazioni dello screen reader.
+
+Riproduzione > Sincronizzazione sottotitoli (Ctrl+Maiusc+T) regola fino a dieci minuti in entrambe le direzioni, in millisecondi con incrementi di 500 ms. I valori positivi ritardano visualizzazione e lettura dei file di sottotitoli. Ripristina imposta zero; Annulla conserva il valore precedente. Un nuovo contenuto ripristina il valore iniziale. La velocità del contenuto e del lettore di schermo resta invariata.
+
+Durante la riproduzione di una registrazione locale, il menu di riproduzione permette di cercare parole nel file di sottotitoli caricato o nella traccia di testo incorporata. Selezionare un risultato e premere Invio per raggiungerlo. La velocità può variare da 0,75× a 2×. Selezionare la velocità normale per tornare a 1×.
+
+In Riproduzione, **Salva trascrizione dei sottotitoli** esporta la traccia di testo con gli orari. Nei risultati di ricerca, selezionare le righe e scegliere **Salva sottotitoli selezionati**. Selezionare una sola riga e premere Invio per raggiungere quella posizione.
+
 ### Dispositivo di uscita audio {#audio-output-device}
 
 Riproduzione > Dispositivo di uscita audio… (D) sceglie gli altoparlanti o le cuffie che il lettore usa, per esempio per tenere lontano il suono della TV dal proprio lettore di schermo. Predefinito di sistema segue il dispositivo predefinito di Windows. La scelta è ricordata.
@@ -279,6 +306,10 @@ Le registrazioni seguono la stessa scelta. Una registrazione di solo audio tiene
 
 ## Registrazioni {#recordings}
 
+Seleziona una o più registrazioni nella raccolta e aggiungile alla coda di riproduzione. Apri la coda per verificarne l’ordine. Usa Ctrl+Freccia su o giù per spostare una voce e Canc per rimuoverla. Ogni registrazione parte dall’inizio. Arrestando il lettore si interrompe la sequenza. Puoi anche fermarla al termine della registrazione corrente. La coda si arresta se un file manca, è cambiato o è ancora in fase di registrazione. In **Capitoli della registrazione** puoi scegliere un capitolo per titolo e orario di inizio e raggiungerlo con Invio.
+
+Nella raccolta delle registrazioni, selezionare un file e aprire l’elenco degli orari dei problemi. Premere Invio su una voce per avviare il lettore integrato da quel punto. Le posizioni stimate sono segnalate. È necessario il registro corrispondente al file.
+
 Il programma può registrare qualsiasi canale in un file mentre si guarda altro, o senza nulla in riproduzione.
 
 - Registrazioni > Avvia registrazione (Ctrl+Shift+R) registra il canale evidenziato. Premuto di nuovo, si ferma.
@@ -290,7 +321,7 @@ Il programma può registrare qualsiasi canale in un file mentre si guarda altro,
 
 Registrare ciò che si guarda nel lettore integrato usa la stessa connessione al provider, quindi funziona anche con account che permettono un solo flusso alla volta.
 
-Fermare una registrazione può richiedere un momento mentre il file viene finalizzato. Quando l'applicazione si chiude, anche le registrazioni ancora in corso vengono fermate; il programma concede prima un breve margine per finalizzare i file.
+Quando si arresta una registrazione o si chiude il programma, l’app attende che il file venga finalizzato. Il tempo concesso dipende dal file e dal formato.
 
 Registrazioni > Controllo spazio per le registrazioni verifica lo spazio libero ogni cinque secondi durante la registrazione. L’avviso è attivo per impostazione predefinita sotto 1024 MiB. L’arresto automatico è inizialmente disabilitato: abilitarlo e scegliere una soglia, inizialmente di 256 MiB, per richiedere la corretta chiusura dei file prima che l’unità si riempia. La soglia di avviso non può essere inferiore a quella di arresto. Le registrazioni sulla stessa unità condividono un avviso; se l’arresto è attivo, vengono fermate tutte quelle interessate. Il controllo non riserva spazio né garantisce la chiusura dei file su un’unità piena o scollegata.
 
@@ -300,16 +331,26 @@ Cercare per titolo, canale o data. Riproduci / Riprendi apre il file e propone l
 
 Sposta nel cestino delle registrazioni trasferisce il file nel cestino dell’applicazione dentro la sua cartella di registrazione, senza liberare spazio. Mostra registrazioni eliminate rende visibili questi file. Ripristina registrazione li riporta nella cartella originale senza sovrascrivere file esistenti. In questa vista, Elimina file di registrazione li elimina definitivamente dopo conferma. Rimuovere una voce da Registrazioni programmate non elimina il file multimediale.
 
+Tutte le cartelle delle registrazioni riunisce le cartelle configurate. Filtra per stato e ordina per data, titolo, durata o dimensione; Decrescente inverte l’ordine. Ctrl+A seleziona tutte le righe visibili; vengono mostrati conteggio e dimensione totale. Cestino, eliminazione definitiva e ripristino supportano più selezioni; riproduzione e rinomina richiedono un solo elemento. Analisi e filtri operano in background; la chiusura non annulla operazioni confermate.
+
+Raccolta registrazioni > Esporta elenco in CSV salva l’elenco filtrato e ordinato con titolo, canale, data, durata, stato e dimensione. Non include percorsi o URL dei flussi; protegge i prefissi delle formule nei testi. Alla chiusura, la raccolta ricorda cartella, ricerca, filtro e ordinamento. Le registrazioni eliminate sono sempre nascoste alla riapertura. Le esportazioni avvengono solo su richiesta, senza rileggere i contenuti multimediali.
+
+Nell’editor, **Salva coda** conserva nell’ordine le registrazioni rimanenti. Dalla stessa finestra si può caricare o eliminare una coda salvata. Ogni file viene verificato al proprio turno. In **Notifiche di registrazione**, scegliere una finestra, un annuncio o solo la cronologia per avvii e conclusioni riusciti. Per salvare un estratto, aggiungere un segnalibro con nome a una registrazione locale, scegliere **Salva estratto della registrazione** in Riproduzione e indicare gli estremi. Video e audio vengono salvati in un nuovo MKV in background.
+
 ### Formato di registrazione {#recording-formats}
 
 Registrazioni > Formato di registrazione sceglie come sono salvate le registrazioni:
 
 - Qualità del provider (copia, MKV): il flusso esattamente come trasmesso, con tutte le tracce audio e dei sottotitoli. Tutto ciò che il provider manda viene mantenuto.
-- Qualità del provider (copia, MP4): la stessa immagine e suono in un file MP4, che più dispositivi riproducono, senza sottotitoli e teletext.
+- Il formato MP4 copia il video originale e codifica tutte le tracce audio in AAC con un bitrate obiettivo di 192 kbit/s per traccia. I sottotitoli e il televideo sono esclusi. Il formato MKA conserva tutte le tracce audio nella codifica originale.
 - Ricodifica x264 (MKV o MP4): un file ricodificato più piccolo. Usa molto più tempo di processore.
 - Solo audio (MP3 V0, FLAC, WAV, AAC M4A o Opus): solo il suono, utile per la radio.
 
 ### Registrazioni programmate {#scheduled-recordings}
+
+Nelle registrazioni programmate, **Verifica le variazioni nella guida** cerca la trasmissione sullo stesso canale fino a sei ore prima e dopo l’inizio originale. Confronta gli orari, i margini e gli eventuali conflitti prima di confermare. Le registrazioni manuali e quelle che si ripetono a un orario fisso mantengono i loro orari. Puoi attivare un avviso dopo l’aggiornamento della guida. La ricerca di un’altra trasmissione propone anche fonti diverse allo stesso orario. Per gli account con un limite mostra le connessioni necessarie e il massimo consentito.
+
+Nel menu contestuale di una registrazione periodica in attesa, scegliere Salta solo questa volta. Dopo la conferma viene indicata la prossima registrazione. Se una registrazione è mancata, non è riuscita o è parziale, è possibile recuperarla in un file separato finché il programma è presente nell’archivio del canale e vi è una connessione di registrazione libera.
 
 Per registrare una trasmissione futura, scegliere Programma registrazione su una trasmissione in Visualizza EPG…, In onda ora o una riga di trasmissione nei risultati della ricerca. Programma registrazione su un canale apre la sua guida per scegliere prima la trasmissione.
 
@@ -335,9 +376,21 @@ In Windows, Registrazioni > Impedisci la sospensione automatica durante la regis
 
 Riattiva per le registrazioni pianificate (Windows) è disattivato per impostazione predefinita. Se abilitato, richiede un timer di riattivazione 60 secondi prima dell’inizio della prossima registrazione, incluso l’anticipo. L’applicazione deve restare aperta e hardware e impostazioni energetiche devono supportare questi timer. Non avvia un computer spento. Modifiche e annullamenti aggiornano il timer; l’uscita dall’applicazione lo rimuove.
 
+Conflitti di registrazione, in Registrazioni programmate, elenca le sovrapposizioni dell’elemento selezionato, inclusi i margini. I dettagli indicano canale, alias dell’account e intervallo effettivo. Modifica orari apre l’editor esistente. La conferma offre questi dettagli e Programma comunque. Un limite noto confronta solo lo stesso account; altrimenti mostra sovrapposizioni temporali senza presumere un limite del fornitore.
+
+Scegliere i giorni di ripetizione in Pianifica per orario, oppure in Registrazioni pianificate > Ripeti nei giorni selezionati per una registrazione in attesa che non sia una regola di serie. Senza giorni selezionati, la registrazione è singola. Alla creazione, il primo avvio deve cadere in un giorno scelto. Le ripetizioni conservano gli orari locali, i periodi notturni e i margini; gli intervalli inesistenti al cambio dell’ora vengono saltati. Tenere aperta l’applicazione. Restano validi i limiti di connessione.
+
+Scegli Cerca un’altra messa in onda nel menu contestuale di una registrazione pianificata o nella finestra dei conflitti. La ricerca copre i prossimi 14 giorni. Un numero di episodio uguale identifica lo stesso episodio. Se coincide solo il titolo, la trasmissione è indicata come possibile replica. Verifica l’orario e i conflitti prima di confermare. Le altre occorrenze mantengono i propri orari.
+
+Nel menu contestuale delle registrazioni programmate è possibile sospendere una regola ricorrente o una serie tra due date, entrambe incluse. La registrazione riprende dalla trasmissione successiva prevista. La sospensione si può rimuovere in anticipo. Selezionare più registrazioni future per esportarle in un unico file .ics con i rispettivi margini. All’uscita l’applicazione chiede conferma prima di interrompere una registrazione in corso e completa la scrittura dei file. Prima della conferma vengono mostrati, se disponibili, gli orari della prima registrazione che verrà saltata e della prima dopo la pausa.
+
+Nelle registrazioni programmate, Ctrl+F filtra per titolo o canale. Scegliere tra i prossimi sette giorni, le registrazioni non riuscite o parziali e le regole sospese. Cancellare la ricerca e scegliere Tutto per mostrare l’elenco completo.
+
 ### Margine di programmazione {#schedule-padding}
 
 Le trasmissioni raramente iniziano e finiscono esattamente in orario. Registrazioni > Margine di programmazione… fissa quanti minuti prima di una trasmissione parte una registrazione programmata, e quanti minuti dopo la sua fine continua a registrare. Le registrazioni manuali non sono toccate. I download dei replay usano gli stessi minuti: la finestra d'archivio richiesta al provider viene allargata di tanto ogni volta che il provider può fornirla, e il download viene ritentato quando il file arriva più corto del programma.
+
+Nel menu contestuale di una registrazione pianificata scegli Margini per questa registrazione. Gli orari originali del programma vengono conservati. Per le registrazioni ricorrenti puoi applicare i margini anche alle occorrenze successive.
 
 ### Spegnere dopo le registrazioni {#shutdown-after-recordings}
 
@@ -465,9 +518,13 @@ Domande, segnalazioni di errori e notizie delle versioni:
 - Il gruppo Telegram SerrebiProjects: https://t.me/SerrebiProjects
 - Segnalazioni di errori e suggerimenti su GitHub: https://github.com/serrebidev/Accessible-IPTV-Client/issues
 
-Aiuto > Informazioni… mostra la versione in uso e collega entrambi. Quando si segnala un problema, Aiuto > Copia registro e informazioni di debug dà i dettagli necessari per trovarlo.
+Aiuto > Informazioni… mostra la versione in uso e collega entrambi. Quando si segnala un problema, Aiuto > Copia registro e informazioni di debug dà i dettagli necessari per trovarlo. Aiuto > Segnala un problema su GitHub chiede un titolo e una descrizione, poi apre la pagina di nuova segnalazione di GitHub con entrambi e la versione già inseriti; accedi e premi «Create».
+
+Se il browser non apre la segnalazione, riprovare o scegliere «Copia segnalazione» per copiare il titolo e la descrizione.
 
 ## Strumenti personali {#personal-tools}
+
+In un elenco di preferiti con nome, selezionare un canale non disponibile e scegliere Riassocia il canale non disponibile. Cercare il sostituto e confermare la scelta. La posizione nell’elenco viene mantenuta.
 
 Lasciare l’applicazione aperta per registrazioni programmate, promemoria e avvisi delle ricerche salvate. Promemoria e avvisi di ricerca non riattivano il computer. Le registrazioni possono richiedere un timer di riattivazione in Windows se è abilitata l’opzione descritta in Registrazioni programmate.
 
@@ -478,3 +535,5 @@ Lasciare l’applicazione aperta per registrazioni programmate, promemoria e avv
 - L'esportazione cifrata include anche programmazioni, promemoria e cronologia di ricerca, ma non i file multimediali. L'importazione mostra il numero di elementi sostituiti e chiude l'app: riaprila per completare. Prima termina registrazioni e download. Le registrazioni passate o già avviate non ripartono. I vecchi backup sostituiscono solo le impostazioni, mantenendo programmazioni e promemoria locali.
 
 Visualizza > Cronologia notifiche conserva le ultime 200 notifiche accodate nella sessione corrente. Selezionare una voce per leggerne i Dettagli; Aggiorna ricarica l’elenco e Copia dettagli copia il testo. Le credenziali riconoscibili negli URL e nelle righe di autenticazione sono mascherate nella cronologia e nel testo copiato. Ciò non garantisce che qualsiasi messaggio sia privo di dati privati. Cancella cronologia richiede conferma. La cronologia scompare alla chiusura; i file di registro esistenti restano invariati.
+
+Il salvataggio di promemoria e cronologia delle ricerche, la cifratura dei backup e le relative operazioni sui file avvengono in background. Un errore di scrittura conserva i dati precedenti. Le voci con stato non valido vengono ignorate dopo aver conservato il file originale; se ciò non riesce, le modifiche vengono bloccate. L’indice delle registrazioni ha lo stesso limite di dimensione in lettura e scrittura; un sostituto troppo grande non sovrascrive quello precedente.

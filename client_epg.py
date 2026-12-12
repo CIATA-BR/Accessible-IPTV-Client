@@ -8,7 +8,7 @@ call site and main.IPTVClient.<name> still resolves.
 import datetime
 from typing import Dict, Optional
 
-from catchup_urls import _implicit_catchup_source, _positive_timeshift_days
+from catchup_urls import _archive_window_days, _implicit_catchup_source, _positive_timeshift_days
 from channel_names import canonicalize_name
 import channel_preferences
 from i18n import gettext as _
@@ -147,27 +147,26 @@ class EpgRoutingMixin:
 
         if end_dt < now:
             if not self._channel_has_catchup(channel):
-                raise ProviderError("This channel does not provide catch-up streaming.")
+                raise ProviderError(_("This channel does not provide catch-up streaming."))
             if not self._within_catchup_window(channel, start_dt):
-                raise ProviderError("This programme is older than the catch-up window allows.")
+                raise ProviderError(_("This programme is older than the catch-up window allows."))
             url = self._resolve_catchup_url(channel, start_dt, end_dt)
             if not url:
-                raise ProviderError("Unable to construct catch-up URL for this programme.")
+                raise ProviderError(_("Unable to construct catch-up URL for this programme."))
             return url, True
 
         # Future programme: return live stream so playback starts when available.
         return self._resolve_live_url(channel), False
 
     def _within_catchup_window(self, channel: Dict[str, str], start_dt: datetime.datetime) -> bool:
-        days = channel.get("catchup-days") or _positive_timeshift_days(channel)
-        if not days:
+        days = _archive_window_days(channel.get("catchup-days"))
+        if days is None:
+            days = _positive_timeshift_days(channel)
+        if days is None:
             return True
-        try:
-            span = int(float(days))
-        except (TypeError, ValueError):
-            return True
-        now = datetime.datetime.now(datetime.timezone.utc)
-        return start_dt >= now - datetime.timedelta(days=span)
+        age = datetime.datetime.now(datetime.timezone.utc) - start_dt
+        span = min(max(0, days), datetime.timedelta.max.days)
+        return age <= datetime.timedelta(days=span)
 
     def _resolve_live_url(self, channel: Dict[str, str]) -> str:
         url = channel.get("url", "")
@@ -176,10 +175,10 @@ class EpgRoutingMixin:
 
         if provider_type == "stalker":
             if not provider_id:
-                raise ProviderError("Stalker portal entry missing provider identifier.")
+                raise ProviderError(_("Stalker portal entry missing provider identifier."))
             client = self.provider_clients.get(provider_id)
             if not client:
-                raise ProviderError("Stalker portal client is not initialized.")
+                raise ProviderError(_("Stalker portal client is not initialized."))
             pdata = channel.get("provider-data") or {}
             url = client.resolve_stream(pdata)
             return url
@@ -197,7 +196,7 @@ class EpgRoutingMixin:
         if provider_type == "stalker" and provider_id:
             client = self.provider_clients.get(provider_id)
             if not client:
-                raise ProviderError("Stalker portal client is not initialized.")
+                raise ProviderError(_("Stalker portal client is not initialized."))
             pdata = channel.get("provider-data") or {}
             start_local = utc_to_local(start_dt)
             duration = max(1, int((end_dt - start_dt).total_seconds() // 60))

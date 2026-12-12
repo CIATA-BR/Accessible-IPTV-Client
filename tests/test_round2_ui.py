@@ -1,4 +1,6 @@
 import copy
+import hashlib
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -21,7 +23,7 @@ def owner():
     frame = wx.Frame(None)
     frame.config = {}
     frame.all_channels = []
-    frame.recorder = SimpleNamespace(list_active=lambda: [])
+    frame.recorder = SimpleNamespace(list_active=lambda: [], pending_output_paths=lambda: [])
     def save(key, operation):
         frame.config[key] = operation(copy.deepcopy(frame.config.get(key)))
     frame._save_tool_setting = save
@@ -71,70 +73,66 @@ def test_notification_history_is_accessible_and_refreshes_without_mutating_it(ow
         dialog.Destroy()
 
 
-def test_failed_reminder_delivery_remains_eligible_for_retry(monkeypatch):
+def test_failed_reminder_delivery_remains_eligible_for_retry(monkeypatch, tmp_path):
+    now = 2_000_000_000
     row = {
-        "id": "reminder-1",
-        "start": 2_000_000_000,
-        "end": 2_000_003_600,
-        "lead": 5,
-        "status": "ready",
-        "title": "Programme",
-        "channel": "Channel",
-        "channel_key": "a" * 64,
+        "id": hashlib.sha256(json.dumps(["a" * 64, now + 60]).encode()).hexdigest(),
+        "start": now + 60, "end": now + 3600,
+        "lead": 5, "status": "ready", "title": "Programme",
+        "channel": "Channel", "channel_key": "a" * 64,
     }
+    store = planning_ui.reminders.ReminderStore(str(tmp_path / "reminders.json"))
+    store.rows = [row]
+    real_commit = store._commit
+    observed = []
 
-    class Store:
-        def __init__(self):
-            self.fail = True
-            self.acknowledged = 0
+    def fail(rows):
+        observed.append("write")
+        raise OSError("disk full")
 
-        def due(self):
-            return [dict(row)]
+    def run_operation(_owner, _name, work, completed, _dispatch):
+        try:
+            value = work()
+        except OSError as error:
+            completed(None, error)
+        else:
+            completed(value, None)
 
-        def list(self):
-            return [dict(row)]
+    class Owner(planning_ui.PlanningMixin):
+        _reminders_stopped = False
+        _reminder_errors_after = 0
+        _reminder_error_reported = False
 
-        def acknowledge(self, key):
-            self.acknowledged += 1
-            assert key == row["id"]
-            if self.fail:
-                raise OSError("disk full")
+        def _ensure_reminders(self):
+            return store
 
-    class Dialog:
-        def SetYesNoLabels(self, *_args):
-            pass
+        def _reminder_modal_open(self):
+            return False
 
-        def Destroy(self):
-            pass
+        def _show_or_queue_message_box(self, *_args):
+            observed.append("alert")
 
-    store = Store()
-    owner = SimpleNamespace(
-        _reminders_stopped=False,
-        _reminder_seen=set(),
-        _reminder_errors_after=0,
-        _reminder_error_reported=False,
-        all_channels=[],
-    )
-    owner._ensure_reminders = lambda: store
-    owner._modal_box_is_open = lambda: False
-    owner._show_or_queue_message_box = lambda *_args, **_kwargs: None
-    owner._play_live_channel = lambda _channel: None
-    owner._reminder_modal_open = planning_ui.PlanningMixin._reminder_modal_open.__get__(owner)
-    owner._poll_reminders = planning_ui.PlanningMixin._poll_reminders.__get__(owner)
-
-    monkeypatch.setattr(planning_ui.wx, "GetTopLevelWindows", lambda: [])
-    monkeypatch.setattr(planning_ui.wx, "MessageDialog", lambda *_args, **_kwargs: Dialog())
-    monkeypatch.setattr(planning_ui, "show_modal", lambda _dialog: planning_ui.wx.ID_NO)
+    owner = Owner()
+    owner._reminder_seen = set()
+    monkeypatch.setattr(planning_ui.time, "time", lambda: now)
+    monkeypatch.setattr(planning_ui, "start_operation", run_operation)
+    monkeypatch.setattr(planning_ui, "ReminderAlert", lambda *_args:
+                        SimpleNamespace(action=None, Destroy=lambda: None))
+    monkeypatch.setattr(planning_ui, "show_modal", lambda _dialog: observed.append("dialog"))
+    monkeypatch.setattr(store, "_commit", fail)
 
     owner._poll_reminders()
-    assert row["id"] not in owner._reminder_seen
-    assert store.acknowledged == 1
+    assert observed == ["dialog", "write", "alert"]
+    assert store.list() == [row]
+    assert owner._reminder_pending_choice is not None
 
-    store.fail = False
+    monkeypatch.setattr(store, "_commit", real_commit)
     owner._reminder_errors_after = 0
     owner._poll_reminders()
-    assert row["id"] in owner._reminder_seen
-    assert store.acknowledged == 2
+    assert observed == ["dialog", "write", "alert"]
+    assert store.list()[0]["status"] == "notified"
+    assert not owner._reminder_seen
+    assert owner._reminder_pending_choice is None
 
 
 def test_stale_natural_end_callback_cannot_use_the_new_episode():
@@ -252,9 +250,13 @@ def test_recording_library_switches_between_restore_and_permanent_delete(owner, 
     monkeypatch.setattr(accessible_tools_ui.threading, 'Thread', lambda **kwargs: SimpleNamespace(start=lambda: None))
     dialog = accessible_tools_ui.RecordingLibraryDialog(owner)
     try:
+        # Filtering now runs on the serial worker; execute only this pure
+        # stage synchronously here. Separate tests check real async delivery.
+        dialog.worker.submit = lambda work, done: done(work(lambda: False), None)
         dialog.loaded([], '')
         dialog.deleted.SetValue(True)
-        row = {'path': 'fixture', 'title': 'Deleted', 'channel': '', 'date': '', 'duration': None, 'status': 'unknown'}
+        row = {'path': 'fixture', 'title': 'Deleted', 'channel': '', 'date': '', 'duration': None,
+               'status': 'unknown', 'size': 0, 'modified_ns': 0}
         dialog.all_rows = [row]
         dialog.filter()
         assert dialog.restore.IsEnabled() and not dialog.play.IsEnabled()

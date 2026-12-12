@@ -6,8 +6,10 @@ name there. These are self-contained wx.Dialog subclasses.
 import datetime
 import logging
 import os
+import platform
 import sys
 import threading
+import urllib.parse
 from typing import Dict, List, Optional, Tuple
 
 import wx
@@ -16,13 +18,75 @@ import wx.adv
 import account_info
 import app_meta
 import release_notes
-from app_links import PROJECT_FORGEJO_URL, SERREBI_FORGEJO_URL, TELEGRAM_SUPPORT_URL
+from app_links import (CREDITS_URL, PROJECT_FORGEJO_URL, PROJECT_GITHUB_URL, PROJECTS_SITE_URL,
+                       SERREBI_FORGEJO_URL, TELEGRAM_SUPPORT_URL)
 from channel_widgets import _VirtualWhatsOnList
 from dialog_utils import _context_row_index
 from i18n import gettext as _
 from options import utc_to_local
 
 LOG = logging.getLogger("EPG.ui")
+
+
+def issue_url(title, details):
+    """GitHub's new-issue page with the title and body filled in, version line added."""
+    body = "{details}\n\n---\n{name} {version} on {system} {machine}".format(
+        details=details, name=app_meta.APP_DISPLAY_NAME, version=app_meta.APP_VERSION,
+        system=platform.platform(), machine=platform.machine())
+    query = urllib.parse.urlencode({"title": title, "body": body}, quote_via=urllib.parse.quote)
+    return PROJECT_GITHUB_URL + "/issues/new?" + query
+
+
+def report_issue(parent):
+    """Help > Report an issue: ask the title and description here, where the
+    screen reader knows the boxes, then open GitHub prefilled. GitHub needs the
+    user's own account, so the last step, Create, is theirs in the browser."""
+    caption = _("Report an issue")
+    summary = _ask_text(parent, _("Issue title: one line saying what went wrong or what you would like"),
+                        caption, 0)
+    if not summary:
+        return
+    details = _ask_text(parent, _("Describe what you did, what happened, and what you expected.\n"
+                                  "Your browser then opens GitHub with this filled in. Sign in and press Create."),
+                        caption, wx.TE_MULTILINE)
+    if details is None:
+        return
+    url = issue_url(summary, details)
+    while True:
+        try:
+            if wx.LaunchDefaultBrowser(url) is not False:
+                return
+        except (OSError, RuntimeError):
+            LOG.info("Could not open the issue in the default browser", exc_info=True)
+        dialog = wx.MessageDialog(parent, _("The browser could not open the report. You can try again or copy your text."),
+                                  caption, wx.YES_NO | wx.CANCEL | wx.ICON_WARNING)
+        dialog.SetYesNoLabels(_("Try Again"), _("Copy Report"))
+        try:
+            choice = dialog.ShowModal()
+        finally:
+            dialog.Destroy()
+        if choice == wx.ID_NO:
+            if wx.TheClipboard.Open():
+                try:
+                    if wx.TheClipboard.SetData(wx.TextDataObject(summary + "\n\n" + details)):
+                        wx.TheClipboard.Flush()
+                        return
+                finally:
+                    wx.TheClipboard.Close()
+            wx.MessageBox(_("Could not copy the text. Your report is still available."), caption, wx.OK, parent)
+        elif choice != wx.ID_YES:
+            return
+
+
+def _ask_text(parent, message, caption, style):
+    """Text from a dialog, or None on Cancel. Multiline: Enter is a new line, Tab reaches OK."""
+    dlg = wx.TextEntryDialog(parent, message, caption, style=wx.OK | wx.CANCEL | style)
+    try:
+        if dlg.ShowModal() != wx.ID_OK:
+            return None
+        return dlg.GetValue().strip()
+    finally:
+        dlg.Destroy()
 
 
 class AccessibleAboutDialog(wx.Dialog):
@@ -56,14 +120,22 @@ class AccessibleAboutDialog(wx.Dialog):
         )
         description.Wrap(500)
         layout.Add(description, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
+        author = wx.StaticText(panel, label=_("Author: serrebidev."))
+        layout.Add(author, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
 
         support = wx.StaticText(panel, label=_("Community and support"))
         support.SetFont(support.GetFont().Bold())
         layout.Add(support, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
+        # Every link is its own tab stop; links written into the text above
+        # could not be reached or opened from the keyboard.
+        self.links = []
         for label, url in (
             (_("Join the SerrebiProjects Telegram group"), TELEGRAM_SUPPORT_URL),
             (_("Open the Accessible IPTV Client project on Forgejo"), PROJECT_FORGEJO_URL),
+            (_("Open the Accessible IPTV Client project on GitHub"), PROJECT_GITHUB_URL),
+            (_("Visit the projects site, projects.serrebiradio.com"), PROJECTS_SITE_URL),
             (_("Follow Serrebi on Forgejo"), SERREBI_FORGEJO_URL),
+            (_("Read the full credits"), CREDITS_URL),
         ):
             link = wx.adv.HyperlinkCtrl(panel, label=label, url=url)
             link.SetName(label)
@@ -87,6 +159,7 @@ class AccessibleAboutDialog(wx.Dialog):
             link.Bind(wx.adv.EVT_HYPERLINK, _open_link)
             link.Bind(wx.EVT_LEFT_DCLICK, _open_link)
             layout.Add(link, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+            self.links.append((link, url))
 
         # Create buttons on the panel and handle both exit paths explicitly.
         # ``CreateButtonSizer`` creates children of the dialog itself; placing
@@ -697,11 +770,12 @@ class RecordingPaddingDialog(wx.Dialog):
     MAX_PADDING_MINUTES = 180
     help_topic = "schedule-padding"
 
-    def __init__(self, parent, before_minutes=0, after_minutes=2):
-        super().__init__(parent, title=_("Schedule Padding"), style=wx.DEFAULT_DIALOG_STYLE)
+    def __init__(self, parent, before_minutes=0, after_minutes=2, *, job=None):
+        super().__init__(parent, title=_("Padding for This Recording...") if job else _("Schedule Padding"),
+                         style=wx.DEFAULT_DIALOG_STYLE)
         sizer = wx.BoxSizer(wx.VERTICAL)
 
-        intro = wx.StaticText(self, label=_(
+        intro = wx.StaticText(self, label=str(job['title']) if job else _(
             "Start scheduled recordings early or keep recording after the programme ends. "
             "Manual recordings are not changed."))
         intro.Wrap(430)
@@ -726,6 +800,11 @@ class RecordingPaddingDialog(wx.Dialog):
             grid.Add(control, 0, wx.EXPAND)
         grid.AddGrowableCol(1, 1)
         sizer.Add(grid, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
+
+        self.future = None
+        if job and (job.get('repeat') in {'daily', 'weekly', 'weekdays', 'series'} or job.get('series_source')):
+            self.future = wx.CheckBox(self, label=_("Apply to future occurrences too"))
+            sizer.Add(self.future, 0, wx.ALL, 8)
 
         buttons = wx.StdDialogButtonSizer()
         self.ok_btn = wx.Button(self, id=wx.ID_OK, label=_("OK"))
@@ -890,6 +969,10 @@ class WhatsOnNowDialog(wx.Dialog):
         close_btn = wx.Button(panel, id=wx.ID_CANCEL, label=_("Close"))
         btn_sizer.Add(play_btn, 0, wx.RIGHT, 5)
         btn_sizer.Add(schedule_btn, 0, wx.RIGHT, 5)
+        if callable(getattr(parent, "_show_guide_at", None)):
+            choose_time = wx.Button(panel, label=_("Programme Guide by Time") + "...")
+            choose_time.Bind(wx.EVT_BUTTON, lambda event: parent._show_guide_at(parent=self))
+            btn_sizer.Add(choose_time, 0, wx.RIGHT, 5)
         btn_sizer.Add(close_btn, 0)
 
         sizer.Add(self.listbox, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
@@ -1094,6 +1177,16 @@ class WhatsOnNowDialog(wx.Dialog):
         if callable(getattr(self, "reminder_callback", None)):
             reminder_item = menu.Append(wx.ID_ANY, _("Set Reminder..."))
             menu.Bind(wx.EVT_MENU, lambda event: self.reminder_callback(self.get_selection()), reminder_item)
+        calendar_item = menu.Append(wx.ID_ANY, _("Export to Calendar..."))
+        def export_calendar(_event):
+            from planning_tools_ui import export_programme
+            program = self.get_selection()
+            if program:
+                owner = self.GetParent()
+                resolver = getattr(owner, '_find_channel_for_epg', None)
+                channel = resolver(program) if callable(resolver) else None
+                export_programme(self, channel or {'name': program.get('channel_name', '')}, program)
+        menu.Bind(wx.EVT_MENU, export_calendar, calendar_item)
         schedule_item = menu.Append(wx.ID_ANY, _("Schedule Recording"))
         schedule_item.Enable(self.schedule_callback is not None)
         menu.Bind(wx.EVT_MENU, self._on_schedule, schedule_item)

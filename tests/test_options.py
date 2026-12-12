@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import os
 import sys
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -407,3 +408,91 @@ def test_atomic_text_write_replaces_complete_cache(tmp_path):
 
     assert target.read_text(encoding="utf-8") == "#EXTM3U\nnew"
     assert not list(tmp_path.glob(".iptv-write-*.tmp"))
+
+
+@pytest.mark.parametrize("bad", [None, True, 42, ["recordings"], {"path": "recordings"}, "bad\0path"])
+def test_invalid_recording_folder_uses_default_and_keeps_other_settings(tmp_path, monkeypatch, bad):
+    config_path = tmp_path / "iptvclient.conf"
+    config_path.write_text(json.dumps({"recordings_dir": bad, "playlists": ["favorite.m3u"]}), encoding="utf-8")
+    monkeypatch.setattr(options, "get_config_read_candidates", lambda: [str(config_path)])
+    monkeypatch.setattr(options, "get_config_write_target", lambda: str(config_path))
+    monkeypatch.setattr(options, "_IS_WINDOWS", False)
+    monkeypatch.setattr(options.os.path, "expanduser", lambda path: str(tmp_path) if path == "~" else path)
+
+    cfg = options.load_config()
+    assert cfg["recordings_dir"] == ""
+    assert cfg["playlists"] == ["favorite.m3u"]
+    expected = tmp_path / "Videos" / "Accessible IPTV Recordings"
+    assert options.get_recordings_dir({"recordings_dir": bad}) == str(expected)
+    assert expected.is_dir()
+    cfg["recordings_dir"] = bad
+    assert options.save_config(cfg)
+    assert json.loads(config_path.read_text(encoding="utf-8"))["recordings_dir"] == ""
+
+
+def test_failed_default_recording_folder_with_null_setting_keeps_original_fallback(monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(options.os, "makedirs", unavailable)
+    fallback = options.recordings_directory_path({})
+    assert options.get_recordings_dir({"recordings_dir": None}) == fallback
+
+
+@pytest.mark.parametrize("value", ["1e309", "-1e309"])
+def test_non_finite_announcement_level_preserves_other_configuration(tmp_path, monkeypatch, value):
+    path = tmp_path / "config.json"
+    playlist_url = "https://example.invalid/list.m3u"
+    path.write_text('{"playlists":["' + playlist_url + '"],"announcement_level":' + value + '}',
+                    encoding="utf-8")
+    monkeypatch.setattr(options, "get_config_read_candidates", lambda: [str(path)])
+    monkeypatch.setattr(options, "get_config_write_target", lambda: str(path))
+
+    cfg = options.load_config()
+
+    assert cfg["announcement_level"] == 2
+    assert cfg["playlists"] == [playlist_url]
+    assert not (tmp_path / "config.json.corrupt").exists()
+    cfg["announcement_level"] = float(value)
+    assert options.save_config(cfg)
+    assert options.load_config()["announcement_level"] == 2
+    assert options.load_config()["playlists"] == [playlist_url]
+
+
+@pytest.mark.parametrize("field,bad", [("playlists", 123), ("epgs", 123), ("playlists", "file.m3u"),
+                                       ("epgs", {"url": "guide.xml"}), ("epgs", None)])
+def test_bad_source_container_keeps_other_settings(tmp_path, monkeypatch, field, bad):
+    path = tmp_path / "config.json"
+    cfg = {"playlists": ["list.m3u"], "epgs": ["guide.xml"], "favorites": ["station"]}
+    cfg[field] = bad
+    path.write_text(json.dumps(cfg), encoding="utf-8")
+    monkeypatch.setattr(options, "get_config_read_candidates", lambda: [str(path)])
+    monkeypatch.setattr(options, "get_config_write_target", lambda: str(path))
+
+    saved = options.load_config()
+
+    expected = dict(cfg, **{field: []})
+    assert {key: saved[key] for key in expected} == expected
+    assert not (tmp_path / "config.json.corrupt").exists()
+    assert options.save_config(cfg)
+    disk = json.loads(path.read_text(encoding="utf-8"))
+    assert {key: disk[key] for key in expected} == expected
+
+
+def test_source_lists_keep_valid_entries_in_order(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    provider = {"type": "xtream", "id": "test-provider", "name": "Custom"}
+    cfg = {"playlists": ["list.m3u", None, provider, 42, "list2.m3u"],
+           "epgs": [False, "guide.xml", {}, "another.xml"]}
+    path.write_text(json.dumps(cfg), encoding="utf-8")
+    monkeypatch.setattr(options, "get_config_read_candidates", lambda: [str(path)])
+    monkeypatch.setattr(options, "get_config_write_target", lambda: str(path))
+    expected = {"playlists": ["list.m3u", provider, "list2.m3u"],
+                "epgs": ["guide.xml", "another.xml"]}
+
+    loaded = options.load_config()
+
+    assert {key: loaded[key] for key in expected} == expected
+    assert options.save_config(cfg)
+    disk = json.loads(path.read_text(encoding="utf-8"))
+    assert {key: disk[key] for key in expected} == expected

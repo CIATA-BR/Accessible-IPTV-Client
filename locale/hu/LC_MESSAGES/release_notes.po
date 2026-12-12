@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Accessible IPTV Client\n"
 "Report-Msgid-Bugs-To: https://git.serrebiradio.com/serrebi/Accessible-IPTV-Client/issues\n"
-"PO-Revision-Date: 2026-11-13 00:00+0000\n"
+"PO-Revision-Date: 2026-11-21 03:35+0000\n"
 "Last-Translator: Tibor Hermann (@htibcsike)\n"
 "Language-Team: Hungarian <https://git.serrebiradio.com/serrebi/Accessible-IPTV-Client/issues>\n"
 "Language: hu\n"
@@ -12,23 +12,15 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 "X-Generator: tools/i18n_tools.py\n"
 
-#: CHANGELOG.md:12
-msgid "Add accessible playback and recording tools with safer state recovery (#34)"
-msgstr "Új, akadálymentesen használható lejátszási és felvételi eszközök, valamint biztonságosabb adatmegőrzés hiba esetén."
-
-#: CHANGELOG.md:28
-msgid "Build the .deb in local WSL"
-msgstr "A Linuxra szánt .deb telepítőcsomag helyi WSL-környezetben készül."
-
-#: CHANGELOG.md:24
-msgid "Drain a rejected upload before answering 404"
-msgstr "Elutasított feltöltéskor a helyi puffer kiszolgálója előbb végigolvassa a beérkező adatokat, és csak ezután küldi el a 404-es hibaválaszt."
-
-#: CHANGELOG.md:18
-msgid "Improve DVR reliability and add accessible recording and playback tools (#33)"
-msgstr "Javult a felvételek és ütemezésük megbízhatósága, és új, akadálymentesen használható felvételi és lejátszási eszközök kerültek a programba."
-
 #: CHANGELOG.md:8
-msgid "Retry transient Forgejo upload failures"
-msgstr "Átmeneti Forgejo-hiba esetén a kiadási eszköz újrapróbálja a feltöltést."
+msgid "Fix recording, playback, playlist and VOD regressions (#56)"
+msgstr ""
+
+#: CHANGELOG.md:14
+msgid "Fix recording, playback, playlist and accessibility regressions (#55)"
+msgstr "A frissítés a felvételt, a lejátszást, a lejátszólisták kezelését és az akadálymentes használatot érintő hibákat javítja (#55)."
+
+#: CHANGELOG.md:20
+msgid "Protect recordings during shutdown and verify archive download output (#54)"
+msgstr "A program a kikapcsolás előtt megvárja a folyamatban lévő és az ütemezett felvételek befejezését. Az archív letöltést akkor jelzi sikeresnek, ha létrejött a kimeneti fájl, és adatot is tartalmaz (#54)."
 

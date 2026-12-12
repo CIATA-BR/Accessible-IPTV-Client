@@ -3,7 +3,7 @@
 GUI-free. Drives ffmpeg subprocesses that capture a resolved stream URL to disk.
 Three families of output are supported (see ``RECORDING_FORMATS``):
 
-* provider quality (stream copy) in MKV, MP4 or MKA (MKA is audio-only),
+* original streams in MKV or MKA, or copied video with AAC audio in MP4,
 * x264 re-encode (H.264 + AAC) in MKV or MP4,
 * audio only (WAV / FLAC / MP3 V0 / AAC / Opus).
 
@@ -11,16 +11,22 @@ The active format is a persistent setting chosen elsewhere; this module just tur
 format key + URL + per-channel HTTP headers into a running ffmpeg process and tracks it.
 """
 
+from concurrent.futures import CancelledError
+from contextlib import contextmanager, nullcontext
 import datetime
 import logging
 import os
+from pathlib import Path
 import re
 import subprocess
 import threading
 import time
+from types import SimpleNamespace
+from recording_outcome import FINALIZE_TIMEOUT_CAP_SECONDS, TERMINATE_GRACE_SECONDS
 import recording_storage
 import storage_monitor
 import recording_library
+from i18n import gettext as _
 from typing import Any, Callable, Dict, List, Optional
 
 LOG = logging.getLogger(__name__)
@@ -29,10 +35,10 @@ LOG = logging.getLogger(__name__)
 # ``kind`` is "video" or "audio" (audio presets drop the video stream).
 RECORDING_FORMATS: "Dict[str, tuple]" = {
     "provider_mkv": ("Provider quality (copy, MKV)", "mkv", "video"),
-    "provider_mp4": ("Provider quality (copy, MP4)", "mp4", "video"),
+    "provider_mp4": ("MP4 (original video, AAC audio)", "mp4", "video"),
     "x264_mkv": ("x264 re-encode (MKV)", "mkv", "video"),
     "x264_mp4": ("x264 re-encode (MP4)", "mp4", "video"),
-    "provider_mka": ("Provider quality (stream copy, MKA)", "mka", "audio"),
+    "provider_mka": ("MKA (all audio tracks, original encoding)", "mka", "audio"),
     "audio_mp3_v0": ("Audio only (MP3 V0)", "mp3", "audio"),
     "audio_flac": ("Audio only (FLAC)", "flac", "audio"),
     "audio_wav": ("Audio only (WAV)", "wav", "audio"),
@@ -73,8 +79,6 @@ FASTSTART_FORMATS = frozenset({"provider_mp4", "x264_mp4"})
 # only once ffmpeg is genuinely wedged.
 FINALIZE_GRACE_SECONDS = 30.0
 FINALIZE_REWRITE_BYTES_PER_SECOND = 8 * 1024 * 1024  # pessimistic: USB 2.0 / SMB share
-FINALIZE_TIMEOUT_CAP_SECONDS = 3600.0
-TERMINATE_GRACE_SECONDS = 15.0
 # On shutdown we ask FFmpeg to stop and give it the same clean-finalize window
 # every other stop gets, derived from the size of the capture.  If it is still
 # alive after that, it must be terminated: an orphan can keep a provider's only
@@ -100,6 +104,11 @@ _LOG_LINE_RE = re.compile(
     r"\[(panic|fatal|error|warning|info|verbose|debug|trace)\] ?(.*)$",
     re.IGNORECASE)
 _PROBLEM_LEVELS = frozenset({"panic", "fatal", "error", "warning"})
+_ARCHIVE_DIAGNOSTIC_RE = re.compile(
+    r"\[(?:error|fatal|panic|warning)\]|HTTP error|failed|refused|reset|timed? ?out",
+    re.IGNORECASE,
+)
+_MAX_INLINE_DIAGNOSTIC = 2048
 _LOG_DATETIME_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
 # Without ``-loglevel repeat`` ffmpeg may fold identical lines into this one.
 _REPEATED_RE = re.compile(r"Last message repeated (\d+) times?")
@@ -240,14 +249,13 @@ def _is_problem_line(line: str) -> bool:
     return bool(parsed) and parsed["level"] in _PROBLEM_LEVELS
 
 
-def _read_log_lines(path: str) -> List[str]:
-    """Every line of a recording log. ffmpeg ends stats lines with a bare CR."""
+def _read_log_lines(path):
+    """Stream complete lines including ffmpeg's CR-delimited progress records."""
     try:
-        with open(path, "rb") as handle:
-            data = handle.read()
+        with open(path, encoding="utf-8", errors="replace", newline=None) as handle:
+            yield from handle
     except OSError:
-        return []
-    return data.decode("utf-8", errors="replace").splitlines()
+        return
 
 
 _LOG_DATETIME_SUPPORT: Dict[str, bool] = {}
@@ -312,10 +320,11 @@ def count_log_problems(path: str) -> Dict[str, int]:
     neither warnings nor errors do not count. A decoder's own messages
     (``[h264 @ ...] [error] ...``) count like ffmpeg's.
     """
+    return _problem_counts(summarize_log(path))
+
+
+def _problem_counts(summary):
     counts = {"warnings": 0, "errors": 0, "fatals": 0}
-    if not path:
-        return counts
-    summary = summarize_log(path)
     for phase in summary["phases"].values():
         for kind in phase:
             counts[_COUNT_KEYS[kind["level"]]] += kind["count"]
@@ -325,7 +334,7 @@ def count_log_problems(path: str) -> Dict[str, int]:
 _COUNT_KEYS = {"warning": "warnings", "error": "errors", "fatal": "fatals", "panic": "fatals"}
 
 
-def summarize_log(path: str) -> Dict[str, object]:
+def summarize_log(path: str, *, timed_limit=None, capture_first_diagnostic=False) -> Dict[str, object]:
     """Group a recording log's problems by kind, split at the start of writing.
 
     ``phases["opening"]`` holds what ffmpeg reported before the output file was
@@ -334,7 +343,8 @@ def summarize_log(path: str) -> Dict[str, object]:
     ``level``, ``component``, ``message`` (the first occurrence), ``count`` and
     ``offsets``: seconds since the output opened, one per occurrence, empty
     when ffmpeg did not time-stamp its lines. ``output_opened`` says whether
-    the recording got as far as writing at all.
+    the recording got as far as writing at all. For a failed archive download,
+    collect the first diagnostic in the same streaming pass as the summary.
     """
     phases: Dict[str, List[Dict[str, object]]] = {"opening": [], "recording": []}
     index: Dict[tuple, Dict[str, object]] = {}
@@ -342,14 +352,26 @@ def summarize_log(path: str) -> Dict[str, object]:
     output_opened = False
     timestamps = False
     last_kind: Optional[Dict[str, object]] = None
+    media_clock = ""
+    media_when = None
+    first_diagnostic = ""
     for line in _read_log_lines(path) if path else []:
+        if line.strip() == _SUMMARY_MARKER:
+            break
+        if capture_first_diagnostic and not first_diagnostic:
+            text = line.strip()
+            if text and not text.startswith("#") and _ARCHIVE_DIAGNOSTIC_RE.search(text):
+                first_diagnostic = strip_log_timestamp(text)[:_MAX_INLINE_DIAGNOSTIC]
         repeated = _REPEATED_RE.search(line)
         if repeated:
             if last_kind is not None:
                 extra = int(repeated.group(1))
                 last_kind["count"] += extra
                 if last_kind["offsets"]:
-                    last_kind["offsets"].extend([last_kind["offsets"][-1]] * extra)
+                    room = extra if timed_limit is None else min(extra, timed_limit - len(last_kind["offsets"]))
+                    last_kind["offsets"].extend([last_kind["offsets"][-1]] * room)
+                    if timed_limit is not None:
+                        last_kind["media"].extend([last_kind["media"][-1]] * room)
             continue
         parsed = parse_log_line(line)
         if parsed is None:
@@ -361,6 +383,12 @@ def summarize_log(path: str) -> Dict[str, object]:
             output_opened = True
             opened_at = parsed["when"]
             continue
+        if timed_limit is not None and opened_at and parsed["when"] and "time=" in message:
+            progress = _FFMPEG_TIME_RE.search(message)
+            if progress:
+                hours, minutes, seconds = progress.groups()
+                media_clock = _clock(int(hours) * 3600 + int(minutes) * 60 + float(seconds))
+                media_when = parsed["when"]
         if parsed["level"] not in _PROBLEM_LEVELS:
             last_kind = None
             continue
@@ -372,14 +400,22 @@ def summarize_log(path: str) -> Dict[str, object]:
         if kind is None:
             kind = {"level": level, "component": parsed["component"], "message": message,
                     "count": 0, "offsets": []}
+            if timed_limit is not None:
+                kind["media"] = []
             index[key] = kind
             phases[phase].append(kind)
         kind["count"] += 1
-        if phase == "recording" and opened_at is not None and parsed["when"] is not None:
+        if (phase == "recording" and opened_at is not None and parsed["when"] is not None
+                and (timed_limit is None or len(kind["offsets"]) < timed_limit)):
+            if timed_limit is not None:
+                kind["media"].append(media_clock if media_when and media_when <= parsed["when"] else "")
             kind["offsets"].append(max(0.0, (parsed["when"] - opened_at).total_seconds()))
         last_kind = kind
-    return {"phases": phases, "output_opened": output_opened,
-            "timestamps": timestamps and opened_at is not None}
+    summary = {"phases": phases, "output_opened": output_opened,
+               "timestamps": timestamps and opened_at is not None}
+    if capture_first_diagnostic:
+        summary["first_diagnostic"] = first_diagnostic
+    return summary
 
 
 def _clock(seconds: float) -> str:
@@ -577,15 +613,10 @@ def recording_problem_times(
     if not log_path:
         return []
     try:
-        summary = summarize_log(log_path)
-    except Exception:
-        LOG.debug("recording_problem_times: could not read %s", log_path,
-                  exc_info=True)
+        summary = summarize_log(log_path, timed_limit=max(0, max_times))
+    except OSError:
         return []
     if not summary.get("timestamps"):
-        return []
-    data, opened_at = _read_log_and_opened_at(log_path)
-    if opened_at is None:
         return []
     results: List[Dict[str, object]] = []
     for kind in summary["phases"].get("recording") or []:
@@ -594,8 +625,7 @@ def recording_problem_times(
             continue
         placed = clocks[:max_times]
         stamps = [_clock(value) for value in placed]
-        media = [media_at_offset_from(data, opened_at, value)
-                 for value in placed]
+        media = kind["media"]
         jump_times = list(dict.fromkeys(
             media_time or clock_time
             for media_time, clock_time in zip(media, stamps)
@@ -607,6 +637,7 @@ def recording_problem_times(
             "clock_times": stamps,
             "media_times": [stamp for stamp in media if stamp],
             "jump_times": jump_times,
+            "positions": list(dict.fromkeys((m or c, not bool(m)) for m, c in zip(media, stamps))),
         })
     results.sort(key=lambda kind: (not kind["clock_times"], kind["clock_times"]))
     return results
@@ -945,6 +976,7 @@ class Recording:
         self.process = process
         self.started_at = time.time()
         self.stderr_tail: List[str] = []
+        self.first_diagnostic = ""
         self.stopped_by_user = False
         self.stop_reason = ""
         self.stopping = False
@@ -954,6 +986,7 @@ class Recording:
         # Set when ffmpeg had to be killed before it finished writing the container,
         # which is the one case where the output file is expected to be unplayable.
         self.finalize_timed_out = False
+        self.on_finalize_budget: Optional[Callable[[float], None]] = None
         self.detached = False
         # The local relay the built-in player watches this recording through,
         # when it was started with ``share_with_player``.
@@ -999,10 +1032,16 @@ class RecordingManager:
         self._lock = threading.Lock()
         self._recordings: "Dict[int, Recording]" = {}
         self._reserved_connection_keys = set()
+        self._watchers = set()
+        self._completing_outputs: Dict[int, str] = {}
+        self._closing = False
         # Output paths chosen for recordings that are still starting.
         self._reserved_paths = set()
         self._next_id = 1
-        self._storage_gate = threading.RLock()
+        self._start_condition = threading.Condition(self._lock)
+        self._starting = set()
+        self._destination_gates = {}
+        self._starting_accounts = {}
         self.storage_min_mib = recording_storage.DEFAULT_RESERVE_MIB
         self.storage_preferences = storage_monitor.settings({})
         self.on_storage_warning = None
@@ -1015,8 +1054,24 @@ class RecordingManager:
         with self._lock:
             return [r for r in self._recordings.values() if r.process and r.process.poll() is None]
 
+    def pending_output_paths(self) -> List[str]:
+        """Snapshot paths owned by a capture until its library entry is settled."""
+        with self._lock:
+            paths = set(self._completing_outputs.values())
+            for rec in self._recordings.values():
+                paths.add(rec.out_path)
+                if rec.partial_path:
+                    paths.add(rec.partial_path)
+            return list(paths)
+
     def has_active(self) -> bool:
         return bool(self.list_active())
+
+    def has_unsettled_recordings(self, *, include_completion=False) -> bool:
+        """Include recordings whose watcher is still finalizing their output."""
+        with self._lock:
+            return bool(self._recordings or self._starting_accounts
+                        or include_completion and (self._watchers or self._starting))
 
     def is_recording(self, key: str) -> bool:
         if not key:
@@ -1025,8 +1080,12 @@ class RecordingManager:
 
     def has_active_connection(self, connection_key: str) -> bool:
         """Whether a provider-scoped exclusive recording is already running."""
-        return bool(connection_key and any(
-            r.connection_key == connection_key for r in self.list_active()))
+        if not connection_key:
+            return False
+        with self._lock:
+            return connection_key in self._reserved_connection_keys or any(
+                rec.connection_key == connection_key and rec.process and rec.process.poll() is None
+                for rec in self._recordings.values())
 
     # -- lifecycle ---------------------------------------------------------
     def start(
@@ -1048,79 +1107,123 @@ class RecordingManager:
         audio_track_count: int = 0,
         share_with_player: bool = False,
         connection_key: str = "",
+        canceled: Optional[Callable[[], bool]] = None,
         _buffer_lease=None,
         _buffer_checked=False,
         _storage_checked=False,
     ) -> Recording:
+        if canceled is not None and canceled():
+            raise CancelledError
         if not url:
             raise ValueError("No stream URL to record.")
         if fmt not in RECORDING_FORMATS:
             fmt = DEFAULT_RECORDING_FORMAT
 
         if not _storage_checked:
-            # Serialize concurrent starts through validation and registration.
-            # A floor is not a reservation of the recording's unknown full size.
-            with self._storage_gate:
+            # Serialize the checks for one destination. A different directory
+            # can enter admission even if this directory is on an offline share.
+            with self._destination_admission(out_dir):
+                if canceled is not None and canceled():
+                    raise CancelledError
                 enabled, _warning, critical, auto_stop = self.storage_preferences
                 reserve = max(self.storage_min_mib, critical) if enabled and auto_stop else self.storage_min_mib
                 checked = recording_storage.check_destination(out_dir, reserve)
-                out_dir = checked['path']
-                return self.start(url, display_name, fmt, headers, out_dir,
+                return self.start(url, display_name, fmt, headers, checked["path"],
                     key=key, metadata=metadata, on_finish=on_finish, duration=duration,
                     show_stats=show_stats, keep_partial=keep_partial, file_time=file_time,
                     audio_track=audio_track, audio_track_count=audio_track_count,
-                    share_with_player=share_with_player, connection_key=connection_key,
+                    share_with_player=share_with_player, connection_key=connection_key, canceled=canceled,
                     _buffer_lease=_buffer_lease, _buffer_checked=_buffer_checked, _storage_checked=True)
 
-        registry = getattr(self, 'live_buffer_registry', None)
-        if registry is not None and not _buffer_checked:
-            with registry.ingest_gate:
-                local, local_headers, lease = registry.recording_input(url, headers)
-                try:
-                    return self.start(local, display_name, fmt, local_headers, out_dir,
-                        key=key or url, metadata=metadata, on_finish=on_finish, duration=duration,
-                        show_stats=show_stats, keep_partial=keep_partial, file_time=file_time,
-                        audio_track=audio_track, audio_track_count=audio_track_count,
-                        share_with_player=share_with_player, connection_key=connection_key,
-                        _buffer_lease=lease, _buffer_checked=True, _storage_checked=True)
-                except Exception:
-                    if lease is not None:
-                        lease.release()
-                    raise
-
-        # Check before creating files or opening ffmpeg.  A scheduled and a
-        # manual recording use different recording keys, so ``is_recording``
-        # alone cannot prevent two connections to a one-stream provider.
-        if _buffer_lease is None and callable(self.connection_policy):
-            metadata = dict(metadata or {})
-            account = self.connection_policy(url, metadata, self.list_active())
-            if account:
-                metadata["recording_account"] = account
-        if self.has_active_connection(connection_key):
-            raise RuntimeError("A recording is already using this provider's only stream.")
-
-        os.makedirs(out_dir, exist_ok=True)
-        with self._lock:
-            out_path = self._unique_output_path(out_dir, display_name, format_extension(fmt),
-                                                when=file_time)
-            # Held until the recording is registered: ffmpeg only creates its
-            # file once the input opens, which can be seconds away.
-            self._reserved_paths.add(out_path)
+        registry = getattr(self, "live_buffer_registry", None)
+        buffer_gate = registry.ingest_gate if registry is not None and not _buffer_checked else nullcontext()
+        owned_lease = None
+        admission = object()
+        out_path = None
+        metadata = dict(metadata or {})
         try:
+            with buffer_gate:
+                if canceled is not None and canceled():
+                    raise CancelledError
+                if registry is not None and not _buffer_checked:
+                    key = key or url
+                    url, headers, owned_lease = registry.recording_input(url, headers)
+                    _buffer_lease = owned_lease
+                self._reserve_start(admission, connection_key, url, metadata, _buffer_lease)
+            # A second start can reserve the same name between the filesystem
+            # check and lock acquisition. Recheck the in-memory reservations.
+            while out_path is None:
+                candidate = self._unique_output_path(out_dir, display_name, format_extension(fmt), when=file_time)
+                with self._lock:
+                    if self._closing:
+                        raise RuntimeError(_("The application is closing."))
+                    key_path = os.path.normcase(candidate)
+                    if (any(os.path.normcase(path) == key_path for path in self._reserved_paths)
+                            or any(os.path.normcase(rec.out_path) == key_path for rec in self._recordings.values()
+                                   if getattr(rec, "out_path", None))):
+                        continue
+                    self._reserved_paths.add(candidate)
+                    out_path = candidate
             return self._start_reserved(
                 url, display_name, fmt, headers, out_dir, out_path,
                 key=key, metadata=metadata, on_finish=on_finish, duration=duration,
                 show_stats=show_stats, keep_partial=keep_partial, audio_track=audio_track,
                 audio_track_count=audio_track_count, share_with_player=share_with_player,
-                connection_key=connection_key, buffer_lease=_buffer_lease)
+                connection_key=connection_key, buffer_lease=_buffer_lease, admission=admission,
+                canceled=canceled)
+        except BaseException:
+            if owned_lease is not None:
+                owned_lease.release()
+            raise
+        finally:
+            with self._start_condition:
+                if admission in self._starting:
+                    self._starting.remove(admission)
+                    self._starting_accounts.pop(admission, None)
+                    self._reserved_connection_keys.discard(connection_key)
+                    if out_path is not None:
+                        self._reserved_paths.discard(out_path)
+                    self._start_condition.notify_all()
+
+    @contextmanager
+    def _destination_admission(self, directory):
+        key = os.path.normcase(os.path.abspath(directory))
+        with self._lock:
+            # The reference count includes waiters for this destination.
+            entry = self._destination_gates.get(key)
+            if entry is None:
+                entry = self._destination_gates[key] = [threading.Lock(), 0]
+            entry[1] += 1
+        try:
+            with entry[0]:
+                yield
         finally:
             with self._lock:
-                self._reserved_paths.discard(out_path)
+                entry[1] -= 1
+                if entry[1] == 0:
+                    del self._destination_gates[key]
+
+    def _reserve_start(self, admission, connection_key, url, metadata, buffer_lease):
+        with self._start_condition:
+            if self._closing:
+                raise RuntimeError(_("The application is closing."))
+            active = [r for r in self._recordings.values() if r.process and r.process.poll() is None]
+            if connection_key and (connection_key in self._reserved_connection_keys
+                    or any(r.connection_key == connection_key for r in active)):
+                raise RuntimeError("A recording is already using this provider's only stream.")
+            if buffer_lease is None and callable(self.connection_policy):
+                account = self.connection_policy(url, metadata, active + list(self._starting_accounts.values()))
+                if account:
+                    metadata["recording_account"] = account
+                self._starting_accounts[admission] = SimpleNamespace(url=url, metadata=metadata, buffer_lease=None)
+            if connection_key:
+                self._reserved_connection_keys.add(connection_key)
+            self._starting.add(admission)
 
     def _start_reserved(self, url, display_name, fmt, headers, out_dir, out_path, *, key,
                         metadata, on_finish, duration, show_stats, keep_partial,
                         audio_track, audio_track_count, share_with_player,
-                        connection_key, buffer_lease=None) -> Recording:
+                        connection_key, buffer_lease=None, admission=None, canceled=None) -> Recording:
         # ffmpeg cannot resume a partial file, so for download-style captures the
         # output goes to a ``.part`` sibling and is renamed into place only when
         # the download completes; a canceled or failed run leaves nothing behind.
@@ -1146,19 +1249,14 @@ class RecordingManager:
         # ffmpeg writes its diagnostics straight into the log file rather than into a
         # pipe we drain. That keeps the complete stderr for every recording, and it
         # means the log survives even when ffmpeg has to be terminated on exit.
+        if canceled is not None and canceled():
+            raise CancelledError
         log_path = recording_log_path(out_dir, out_path)
         log_handle = self._open_log(log_path, cmd, url)
         creation_flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
-        with self._lock:
-            if connection_key and (connection_key in self._reserved_connection_keys or any(
-                    r.connection_key == connection_key and r.process and r.process.poll() is None
-                    for r in self._recordings.values())):
-                if log_handle:
-                    log_handle.close()
-                raise RuntimeError("A recording is already using this provider's only stream.")
-            if connection_key:
-                self._reserved_connection_keys.add(connection_key)
         try:
+            if canceled is not None and canceled():
+                raise CancelledError
             process = subprocess.Popen(
                 cmd,
                 stdin=subprocess.PIPE,
@@ -1169,8 +1267,6 @@ class RecordingManager:
         except Exception:
             if log_handle:
                 log_handle.close()
-            with self._lock:
-                self._reserved_connection_keys.discard(connection_key)
             raise
         if log_handle:
             # The child owns the descriptor now; ours would only pin the file open.
@@ -1187,7 +1283,7 @@ class RecordingManager:
             rec.planned_seconds = _planned_seconds(duration, rec.metadata, rec.started_at)
             rec.buffer_lease = buffer_lease
             self._recordings[rec_id] = rec
-            self._reserved_connection_keys.discard(connection_key)
+            self._starting_accounts.pop(admission, None)
         if share_with_player:
             from recording_relay import RecordingRelay
             try:
@@ -1201,7 +1297,22 @@ class RecordingManager:
 
         if not log_path:
             threading.Thread(target=self._drain_stderr, args=(rec,), daemon=True).start()
-        threading.Thread(target=self._watch, args=(rec, on_finish), daemon=True).start()
+        def watch():
+            try:
+                self._watch(rec, on_finish)
+            finally:
+                with self._lock:
+                    self._watchers.discard(threading.current_thread())
+        watcher = threading.Thread(target=watch, daemon=True, name="Recording completion")
+        with self._lock:
+            self._watchers.add(watcher)
+        try:
+            watcher.start()
+        except RuntimeError:
+            with self._lock:
+                self._watchers.discard(watcher)
+            self._abandon_start(rec)
+            raise
         self._ensure_space_monitor()
         return rec
 
@@ -1226,10 +1337,11 @@ class RecordingManager:
                     return
             try:
                 self._space_monitor.check(rows, self.storage_preferences,
-                                          self._notify_storage, lambda rec_id: self.stop(rec_id, reason="storage"))
+                                          self._notify_storage, lambda rec_id: self.stop(rec_id, reason="storage"),
+                                          background=True)
             except Exception:
                 LOG.exception("Recording-space monitor failed")
-            threading.Event().wait(5)
+            self._space_monitor.ready.wait(storage_monitor.POLL_SECONDS)
 
     def _notify_storage(self, state, directory, free, count):
         LOG.warning("Recording space %s: %s (%s MiB)", state, directory, free)
@@ -1263,6 +1375,30 @@ class RecordingManager:
                 stopped += 1
         return stopped
 
+    def begin_shutdown(self, completed):
+        """Stop captures in parallel and wait off the UI thread for their durable outcomes."""
+        with self._lock:
+            self._closing = True
+            if not (self._watchers or self._recordings or self._starting):
+                return False
+
+        def finish():
+            # Stop active captures immediately, then pick up admissions that
+            # were already committed before the shutdown flag was set.
+            for rec in self.list_active():
+                self._graceful_stop(rec, detach=True)
+            with self._start_condition:
+                self._start_condition.wait_for(lambda: not self._starting)
+                watchers = tuple(self._watchers)
+            for rec in self.list_active():
+                self._graceful_stop(rec, detach=True)
+            for watcher in watchers:
+                watcher.join()
+            completed()
+
+        threading.Thread(target=finish, name="Recording shutdown", daemon=True).start()
+        return True
+
     def stop_all(self, *, wait: bool = False, detach: bool = False) -> int:
         """Stop every active recording.
 
@@ -1282,16 +1418,17 @@ class RecordingManager:
         # aired, to the minute as the EPG lists it; a live capture for the
         # moment it started.
         stamp = when.strftime("%Y-%m-%d %H-%M") if when else time.strftime("%Y-%m-%d %H-%M-%S")
-        # Callers hold ``self._lock``. A download writes to ``<name>.part`` and
-        # ffmpeg creates nothing until its input opens, so the finished name
-        # alone does not show that a path is in use.
-        in_use = set(self._reserved_paths)
-        for rec in self._recordings.values():
-            in_use.add(os.path.normcase(rec.out_path))
+        # Snapshot reservations under the lock and check the filesystem outside it.
+        with self._lock:
+            in_use = set(self._reserved_paths)
+            in_use.update(rec.out_path for rec in self._recordings.values() if getattr(rec, "out_path", None))
         in_use = {os.path.normcase(path) for path in in_use}
 
+        used_logs = {os.path.normcase(recording_log_path(out_dir, path)) for path in in_use}
         def taken(path: str) -> bool:
-            return (os.path.normcase(path) in in_use or os.path.exists(path)
+            log = recording_log_path(out_dir, path)
+            return (os.path.normcase(log) in used_logs or os.path.exists(log)
+                    or os.path.normcase(path) in in_use or os.path.exists(path)
                     or os.path.exists(path + ".part"))
 
         candidate = os.path.join(out_dir, f"{base} - {stamp}.{ext}")
@@ -1363,15 +1500,23 @@ class RecordingManager:
             rec.relay.close()
         lease = getattr(rec, 'buffer_lease', None)
         if lease is not None:
-            lease.release()
             rec.buffer_lease = None
+            try:
+                lease.release()
+            except Exception:
+                LOG.exception("Could not release the recording's live buffer")
         rc = proc.returncode if proc else -1
         rec.ended_at = time.time()
         if rec.log_path:
             # Deliberately not rewritten: the log keeps the stream URL and
             # credentials so a failed capture can be diagnosed from it.
             rec.stderr_tail = read_log_problems(rec.log_path)
-            rec.problem_counts = count_log_problems(rec.log_path)
+            summary = summarize_log(
+                rec.log_path,
+                capture_first_diagnostic=bool(rec.metadata.get("catchup") and rc != 0 and not rec.stopped_by_user),
+            )
+            rec.first_diagnostic = summary.get("first_diagnostic", "")
+            rec.problem_counts = _problem_counts(summary)
             if any(rec.problem_counts.values()):
                 LOG.info(
                     "Recording log problem summary for %s: %d warnings, "
@@ -1382,31 +1527,40 @@ class RecordingManager:
         # How much media ffmpeg had actually written when it exited, from the
         # newest ``time=`` stats line (None when the log carries none).
         rec.media_written_seconds = parse_ffmpeg_progress(rec.log_path) if rec.log_path else None
-        self._settle_partial_output(rec, rc)
+        keeps_output = self._settle_partial_output(rec, rc)
         if rec.log_path:
-            self._append_log_summary(rec, rc)
+            self._append_log_summary(rec, rc, summary, keeps_output=keeps_output)
         with self._lock:
+            # Completion callbacks can check for idle recordings. Keep the
+            # output protected separately while the callback and index run.
+            if keeps_output:
+                self._completing_outputs[rec.id] = rec.out_path
             self._recordings.pop(rec.id, None)
-        LOG.info("Recording finished: %s (rc=%s, log=%s)", rec.out_path, rc, rec.log_path or "-")
-        if on_finish:
-            try:
-                on_finish(rec, rc if rc is not None else -1)
-            except Exception:
-                LOG.exception("Recording on_finish callback failed")
         try:
-            recording_library.remember(rec, rc)
+            LOG.info("Recording finished: %s (rc=%s, log=%s)", rec.out_path, rc, rec.log_path or "-")
+            if on_finish:
+                try:
+                    on_finish(rec, rc if rc is not None else -1)
+                except Exception:
+                    LOG.exception("Recording on_finish callback failed")
+            if keeps_output:
+                recording_library.remember(rec, rc)
         except (OSError, ValueError):
             LOG.exception("Could not save recording library metadata")
+        finally:
+            with self._lock:
+                self._completing_outputs.pop(rec.id, None)
 
     @staticmethod
-    def _append_log_summary(rec: Recording, rc: Optional[int]) -> None:
+    def _append_log_summary(rec: Recording, rc: Optional[int], summary, *, keeps_output=True) -> None:
         """Close the recording's log with a readable summary of how it went."""
         try:
-            path = rec.out_path if os.path.exists(rec.out_path) else rec.written_path
+            path = rec.out_path if keeps_output else rec.partial_path
             try:
-                size: Optional[int] = os.path.getsize(path)
+                stamp = os.stat(path) if keeps_output else None
             except OSError:
-                size = None
+                stamp = None
+            size = stamp.st_size if stamp else None
             if rec.finalize_timed_out or rec.detached:
                 ending = ("ffmpeg had to be stopped before it finished writing the file "
                           "(exit code {rc}); the file may be incomplete.").format(rc=rc)
@@ -1417,22 +1571,24 @@ class RecordingManager:
             else:
                 ending = "ffmpeg failed (exit code {rc}).".format(rc=rc)
             lines = format_recording_summary(
-                out_path=path if size is not None else rec.out_path,
+                out_path=path,
                 started_at=rec.started_at,
                 ended_at=time.time(),
                 planned_seconds=rec.planned_seconds,
                 written_seconds=rec.media_written_seconds,
                 file_size=size,
                 ending=ending,
-                summary=summarize_log(rec.log_path),
+                summary=summary,
             )
+            if stamp:
+                lines.insert(2, f"# Media signature: {stamp.st_size} {stamp.st_mtime_ns}")
             with open(rec.log_path, "ab") as handle:
                 handle.write(("\n" + "\n".join(lines) + "\n").encode("utf-8", errors="replace"))
         except Exception:
             LOG.debug("RecordingManager._append_log_summary: ignored exception", exc_info=True)
 
-    def _settle_partial_output(self, rec: Recording, rc: int) -> None:
-        """Rename a download's ``.part`` output into place, or discard it.
+    def _settle_partial_output(self, rec: Recording, rc: int) -> bool:
+        """Settle a download's ``.part`` file and report whether it was kept.
 
         Used when ``keep_partial=False``: only a clean, finished capture is
         worth a file in the recordings folder. ffmpeg cannot resume a partial
@@ -1440,23 +1596,30 @@ class RecordingManager:
         would be unplayable junk and is deleted instead.
         """
         if not rec.partial_path:
-            return
+            return True
         keep = rc == 0 and not rec.stopped_by_user and not rec.finalize_timed_out
         if keep:
             try:
-                os.replace(rec.partial_path, rec.out_path)
-                return
+                recording_storage.publish_new_file(rec.partial_path, rec.out_path)
             except OSError:
                 LOG.exception("Could not finalize download output %s", rec.out_path)
                 # The capture itself finished: a scanner or a network share
                 # holding the target must not cost the user the programme.
                 # Keep the .part and report that path instead.
                 rec.out_path = rec.partial_path
-                return
+            else:
+                # The hard-link publication path leaves the original name.
+                try:
+                    Path(rec.partial_path).unlink(missing_ok=True)
+                except OSError:
+                    LOG.warning("Could not remove published download's temporary name %s",
+                                rec.partial_path, exc_info=True)
+            return True
         try:
             os.remove(rec.partial_path)
         except OSError:
             LOG.debug("RecordingManager._settle_partial_output: ignored exception", exc_info=True)
+        return False
 
     @staticmethod
     def _stop_for_exit(rec: Recording, proc: "subprocess.Popen") -> None:
@@ -1498,6 +1661,8 @@ class RecordingManager:
             # the user stopped it would make a finished download look
             # discarded, and the finished file was deleted for that reason.
             return
+        if detach and not rec.stopping and not getattr(rec, 'stop_reason', ''):
+            rec.stop_reason = "exit"
         rec.stopped_by_user = True
         if rec.stopping:
             if detach:
@@ -1538,6 +1703,12 @@ class RecordingManager:
             # is what produced unplayable MP4s: ffmpeg had rewritten the mdat header but
             # had not yet written the moov atom, so nothing could open the result.
             timeout = finalize_timeout_seconds(rec.fmt, rec.written_path)
+            on_budget = getattr(rec, "on_finalize_budget", None)
+            if on_budget is not None:
+                try:
+                    on_budget(timeout)
+                except Exception:
+                    LOG.exception("Could not report the recording finalization budget")
             try:
                 proc.wait(timeout=timeout)
                 return

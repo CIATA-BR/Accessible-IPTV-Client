@@ -71,7 +71,7 @@ La lista de categorías contiene los grupos de canales de sus listas. Sus primer
 
 ### Búsqueda {#search}
 
-Escriba en el campo Buscar para filtrar la lista de canales, y pulse Intro o Tab para aplicar el filtro y continuar. Buscar en Todos los canales también consulta la guía de programación, así que una búsqueda por título de programa puede listar los canales que lo emiten. Vacíe el campo y pulse Intro para volver a ver toda la categoría.
+Introduzca el nombre del canal o parte de él y pulse Intro o Tab. Vacíe el campo y pulse Intro para volver a mostrar toda la categoría. Para buscar por título un programa en emisión, pulse Ctrl+W y utilice el filtro.
 
 ### La lista de canales {#channel-list}
 
@@ -102,6 +102,8 @@ Los favoritos se guardan por proveedor y canal, no por dirección de flujo, así
 
 Ver > Vistos recientemente enumera los canales que ha reproducido. Ver > Canal anterior (Ctrl+0) vuelve al canal que viste antes de este.
 
+En las listas de favoritos puede exportar una sola lista en su orden original, sin direcciones de emisión ni credenciales. Impórtela en el otro equipo con un nombre nuevo, revise las coincidencias y elija el canal local si hay varias opciones. Los canales pendientes conservan su posición y pueden asignarse más tarde.
+
 ## Video bajo demanda {#video-on-demand}
 
 Ver > Video bajo demanda (películas && series) cambia la lista de categorías de canales en vivo a las películas y series de su proveedor. Las categorías se llaman Movies o Series seguidas de la categoría del proveedor. Elegir una serie lista sus episodios en orden de temporada y episodio. Pulse Intro para reproducir una película o un episodio.
@@ -111,6 +113,10 @@ Ver > TV en vivo && Repetición vuelve a los canales en vivo. El campo de búsqu
 El video bajo demanda funciona mejor con cuentas de Xtream Codes, que describen bien su catálogo. En listas M3U simples el programa reconoce películas y series por sus nombres de grupo y numeración de episodios.
 
 Reproductor > Reproducir automáticamente el siguiente episodio está desactivado de forma predeterminada. Si se activa, al terminar normalmente un episodio comienza una cuenta atrás de diez segundos para el siguiente identificado. Reproducir ahora inicia inmediatamente; Cancelar o Escape impide la continuación. Detener manualmente o un fallo prematuro no la activa. Los cambios de reproducción o lista descartan una continuación obsoleta; si no hay un siguiente episodio inequívoco, la reproducción termina.
+
+Reproducción > Episodio anterior (Ctrl+RePág) y Episodio siguiente (Ctrl+AvPág) cambian dentro de la serie actual. Los atajos son configurables. La reproducción continúa durante la búsqueda. Si el episodio no está disponible o es ambiguo, no se cambia. Una nueva reproducción o un cambio de lista invalida la búsqueda anterior.
+
+Continuar viendo permite elegir el tipo: vídeo bajo demanda o grabaciones. Las posiciones locales se guardan por separado. La comprobación busca en segundo plano únicamente en las carpetas configuradas y exige coincidencia de ruta y características del archivo. No reproduce archivos ausentes o sustituidos. Quitar o borrar posiciones solo afecta al tipo seleccionado.
 
 ## Administrador de listas de reproducción {#playlist-manager}
 
@@ -164,6 +170,8 @@ Si una guía importada no aparece para un canal, compruebe que alguna de sus fue
 
 ### Qué hay ahora {#whats-on-now}
 
+En la guía de programación por hora, introduzca la fecha y hora locales. Elija todos los canales, los favoritos o una lista con nombre y pulse Mostrar programas. Cada fila indica el canal, el título y las horas de inicio y fin. Puede programar una grabación o un recordatorio para el programa seleccionado.
+
 Archivo > Qué hay ahora (Ctrl+W) enumera todo programa en emisión ahora en todos los canales, como "programa - canal".
 
 - Escribir letras salta al primer programa que empieza con ellas.
@@ -172,6 +180,8 @@ Archivo > Qué hay ahora (Ctrl+W) enumera todo programa en emisión ahora en tod
 - Programar grabación, o el menú del programa, programa su grabación.
 - Escape cierra la ventana.
 
+En la guía por hora, seleccione una emisión y abra Detalles del programa. Podrá leer la descripción, el título del episodio y su número si la guía los incluye. Escape devuelve el foco a la fila seleccionada.
+
 ### Guía del canal (Ver EPG) {#channel-epg}
 
 Ver EPG…, en el menú de un canal, enumera los programas de ese canal desde el que está en emisión hasta donde alcance la guía. El programa en emisión va primero.
@@ -179,6 +189,12 @@ Ver EPG…, en el menú de un canal, enumera los programas de ese canal desde el
 - Tab alterna entre la lista y la descripción del programa resaltado.
 - La tecla de aplicaciones o Shift+F10 sobre un programa ofrece Programar grabación.
 - Escape cierra la ventana.
+
+El recordatorio ofrece Recordar de nuevo en 5 minutos y, antes del inicio, Recordar al comenzar el programa. El aplazamiento se guarda y se conserva al reiniciar; debe ser anterior al final del programa. Cerrar confirma el aviso. La aplicación debe estar abierta; estos recordatorios no despiertan el equipo.
+
+Exportar al calendario, en el menú contextual de un programa o desde un recordatorio seleccionado, guarda un archivo .ics. Incluye título, canal e inicio y fin en UTC, para que el calendario use su zona horaria. No programa grabaciones ni despertares del equipo y no inicia la reproducción.
+
+En los recordatorios de programas, revise los cambios de la guía para comparar el horario anterior con el nuevo. Confirme el cambio deseado. Si aplazó el aviso, puede mantener el aplazamiento respecto a la nueva hora de inicio o volver a la antelación habitual. Active la casilla para recibir avisos después de actualizar la guía.
 
 ## Repetición {#catch-up}
 
@@ -235,6 +251,8 @@ Silenciar / Activar sonido silencia el reproductor integrado sin pausar la repro
 
 En el menú Reproducción del reproductor integrado, Añadir marcador con nombre guarda la posición actual de un contenido a la carta o una grabación local. Requiere desplazamiento y duración conocida. Marcadores con nombre muestra los del contenido actual: Intro o Ir al marcador salta a la posición; Cambiar nombre y Eliminar gestionan la entrada seleccionada. Los nombres deben ser únicos dentro del mismo contenido. Se pueden guardar hasta 1000 marcadores en total, independientes de la posición automática de reanudación.
 
+Con el búfer local activo, Reproducción > Guardar los últimos minutos permite guardar un fragmento en un archivo MPEG-TS nuevo. Indique la duración en segundos y elija un nombre. Como se usan segmentos completos, el fragmento puede empezar un poco antes. Puede cancelar la exportación.
+
 ### Pistas de audio {#audio-tracks}
 
 Los canales pueden llevar varias pistas de audio, como otros idiomas o audiodescripción. Pulse A para pasar a la siguiente pista, use Reproducción > Pista de audio, o Tab hasta Elegir pista de audio, que siempre nombra la pista en reproducción.
@@ -243,9 +261,18 @@ Una pista que elija se recuerda para ese canal y vuelve la próxima vez. Para el
 
 ### Lectura de subtítulos {#subtitle-speech}
 
+Al reproducir una grabación MKV local, elija **Leer una pista de subtítulos integrada** en el menú de reproducción y seleccione el idioma y la pista. Con la lectura de subtítulos activada, el texto se escucha sincronizado con la grabación. También puede volver a escuchar el subtítulo actual o el anterior. Las pistas basadas en imágenes se indican en la lista. La lectura de esta pista termina al cambiar la fuente de subtítulos o detener la reproducción.
+
 El texto de los subtítulos aparece en el vídeo cuando la transmisión lo proporciona. Reproducción > Cargar archivo de subtítulos acepta un archivo de subtítulos externo. Active Reproducción > Leer subtítulos en voz alta (Mayús+S) y la voz seleccionada leerá cada subtítulo de un archivo SRT, ASS, SSA o WebVTT cargado cuando aparezca, también con la ventana del reproductor oculta. El subtítulo actual se muestra además como texto al final de los controles del reproductor. El reproductor integrado todavía no puede leer en voz alta los subtítulos incluidos en la transmisión.
 
 Reproducción > Leer el subtítulo actual (C) lee el subtítulo que está en pantalla, o el último que se mostró si no hay ninguno en pantalla. Reproducción > Subtítulo anterior (Re Pág) y Subtítulo siguiente (Av Pág) recorren los subtítulos ya mostrados, para que pueda volver a oír una línea que se le escapó. Nunca leen por delante de la reproducción y funcionan tanto si Leer subtítulos en voz alta está activado como si no. En Windows, Opciones > Lectura de subtítulos > Velocidad de la voz de la aplicación… permite ajustar la velocidad de -10 a 10; 0 es normal. No modifica la velocidad de reproducción ni los ajustes del lector de pantalla.
+
+Reproducción > Sincronización de subtítulos (Ctrl+Mayús+T) ajusta hasta diez minutos en ambas direcciones, en milisegundos y pasos de 500 ms. Los valores positivos retrasan tanto la visualización como la lectura de archivos de subtítulos. Restablecer pone cero; Cancelar conserva el valor anterior. Un contenido nuevo restablece el ajuste. No cambia la velocidad del contenido ni del lector de pantalla.
+
+Durante la reproducción de una grabación local, el menú de reproducción permite buscar palabras en un archivo de subtítulos cargado o en una pista de texto integrada. Seleccione un resultado y pulse Intro para ir a ese punto. Puede elegir velocidades entre 0,75× y 2×. Seleccione «Velocidad normal» para volver a 1×.
+
+En Reproducción, **Guardar transcripción de subtítulos** exporta la pista de texto con marcas de tiempo. En los resultados de búsqueda, seleccione filas y elija **Guardar subtítulos seleccionados**. Para saltar al momento de un subtítulo, seleccione una sola fila y pulse Intro.
+
 ### Dispositivo de salida de audio {#audio-output-device}
 
 Reproducción > Dispositivo de salida de audio… (D) elige los altavoces o auriculares que usa el reproductor, por ejemplo para alejar el sonido del TV de su lector de pantalla. Predeterminado del sistema sigue al dispositivo predeterminado de Windows. La elección se recuerda.
@@ -279,6 +306,10 @@ Las grabaciones siguen la misma elección. Una grabación de solo audio conserva
 
 ## Grabaciones {#recordings}
 
+Seleccione una o varias grabaciones en la biblioteca y añádalas a la cola de reproducción. Abra la cola para comprobar el orden. Use Ctrl+Flecha arriba o abajo para mover la selección y Supr para quitarla. Cada grabación se reproduce desde el principio. Detener la reproducción interrumpe la secuencia. También puede dejar que termine la grabación actual. La cola se detiene si un archivo falta, ha cambiado o aún se está grabando. En **Capítulos de la grabación**, elija un capítulo por su nombre y hora de inicio y pulse Intro para ir a él.
+
+En la biblioteca de grabaciones, seleccione un archivo y abra las horas de las incidencias de grabación. Pulse Intro sobre una incidencia para iniciar el reproductor integrado desde ese punto. Las posiciones aproximadas se indican como tales. Se necesita el registro correspondiente al archivo.
+
 El programa puede grabar cualquier canal a un archivo mientras ve otra cosa, o sin reproducir nada.
 
 - Grabaciones > Iniciar grabación (Ctrl+Shift+R) graba el canal resaltado. Pulsado de nuevo, se detiene.
@@ -290,7 +321,7 @@ El programa puede grabar cualquier canal a un archivo mientras ve otra cosa, o s
 
 Grabar lo que ve en el reproductor integrado usa la misma conexión al proveedor, así que funciona incluso con cuentas que permiten un solo flujo a la vez.
 
-Detener una grabación puede tardar un momento mientras se finaliza su archivo. Al salir de la aplicación también se detienen las grabaciones que sigan en curso; antes, el programa les concede un breve margen para finalizar sus archivos.
+Al detener una grabación o salir, el programa da tiempo para terminar de escribir el archivo. El plazo depende del archivo y del formato.
 
 Grabaciones > Supervisión del espacio de grabación comprueba el espacio libre cada cinco segundos mientras se graba. El aviso está activado por defecto por debajo de 1024 MiB. La detención automática está desactivada inicialmente; actívela y elija un umbral, inicialmente de 256 MiB, para solicitar el cierre correcto de los archivos antes de llenar la unidad. El umbral de aviso no puede ser inferior al de detención. Las grabaciones de una misma unidad comparten un aviso y, si se activa la detención, se detienen todas las afectadas. La comprobación no reserva espacio ni garantiza el cierre de archivos en una unidad llena o desconectada.
 
@@ -300,16 +331,26 @@ Busque por título, canal o fecha. Reproducir / Reanudar abre el archivo y ofrec
 
 Mover a la papelera de grabaciones traslada el archivo a la papelera de la aplicación dentro de su carpeta de grabación, sin liberar espacio. Mostrar grabaciones eliminadas permite verlos. Restaurar grabación devuelve el archivo a su carpeta original sin sobrescribir archivos existentes. En esta vista, Eliminar archivo de grabación lo borra definitivamente tras confirmación. Quitar una entrada de Grabaciones programadas no elimina el archivo multimedia.
 
+Todas las carpetas de grabaciones reúne las carpetas configuradas. Filtre por estado y ordene por fecha, título, duración o tamaño; Descendente invierte el orden. Ctrl+A selecciona todas las filas visibles; se muestran la cantidad y el tamaño total. La papelera, la eliminación permanente y la restauración admiten selección múltiple; reproducir y cambiar el título requieren una grabación. La búsqueda se ejecuta en segundo plano; cerrar no cancela acciones confirmadas.
+
+Biblioteca de grabaciones > Exportar lista a CSV guarda la lista filtrada y ordenada con título, canal, fecha, duración, estado y tamaño. No incluye rutas ni URL de transmisión; protege los prefijos de fórmulas en los textos. Al cerrar, la biblioteca recuerda la carpeta, búsqueda, filtro y ordenación. Al abrirla de nuevo, las grabaciones eliminadas siempre están ocultas. La exportación solo se ejecuta al solicitarla y no vuelve a examinar los archivos multimedia.
+
+En el editor de la cola, **Guardar cola** guarda en orden las grabaciones pendientes con un nombre. Desde la misma ventana puede cargar o eliminar una cola guardada. Los archivos se comprueban por turno. En **Notificaciones de grabación**, puede elegir un cuadro de diálogo, un aviso de voz o solo el historial para los inicios y finales correctos. Para guardar un fragmento, añada un marcador con nombre a una grabación local y elija **Guardar fragmento de grabación** en Reproducción. Elija los límites. El vídeo y el audio se guardan en segundo plano en un MKV nuevo.
+
 ### Formato de grabación {#recording-formats}
 
 Grabaciones > Formato de grabación elige cómo se guardan las grabaciones:
 
 - Calidad del proveedor (copia, MKV): el flujo exactamente como se emite, con todas las pistas de audio y subtítulos. Conserva todo lo que el proveedor envía.
-- Calidad del proveedor (copia, MP4): la misma imagen y sonido en un archivo MP4, que reproducen más dispositivos, sin subtítulos ni teletexto.
+- MP4 copia el vídeo original y codifica todas las pistas de audio en AAC con un objetivo de 192 kbit/s por pista. Se omiten los subtítulos y el teletexto. MKA conserva todas las pistas de audio con su codificación original.
 - Recodificación x264 (MKV o MP4): un archivo recodificado más pequeño. Usa mucho más tiempo de procesador.
 - Solo audio (MP3 V0, FLAC, WAV, AAC M4A u Opus): solo el sonido, útil para radio.
 
 ### Grabaciones programadas {#scheduled-recordings}
+
+En las grabaciones programadas, **Revisar los cambios de la guía** busca en el mismo canal hasta seis horas antes y después del inicio original. Compare los horarios, los márgenes y los posibles conflictos antes de confirmar. Las grabaciones manuales y las que se repiten a una hora fija conservan su horario. Puede activar un aviso tras actualizar la guía. Al buscar otra emisión, también se ofrecen fuentes que emiten a la misma hora. Si la cuenta tiene un límite, se muestran las conexiones necesarias y el máximo permitido.
+
+En el menú contextual de una grabación periódica pendiente, elija Omitir solo esta vez. Tras confirmar, se indica la próxima grabación. Si una grabación se perdió, falló o quedó incompleta, puede recuperarla en un archivo aparte mientras el programa siga disponible en el archivo del canal y haya una conexión de grabación libre.
 
 Para grabar un programa futuro, elija Programar grabación sobre un programa en Ver EPG…, Qué hay ahora o una fila de programa en los resultados de búsqueda. Programar grabación sobre un canal abre su guía para que elija primero el programa.
 
@@ -335,9 +376,21 @@ En Windows, Grabaciones > Evitar la suspensión automática durante la grabació
 
 Activar el equipo para grabaciones programadas (Windows) está desactivado de forma predeterminada. Al activarlo, solicita un temporizador de reactivación 60 segundos antes del inicio de la próxima grabación, incluido el margen previo. La aplicación debe permanecer abierta y el hardware y la configuración de energía deben admitir estos temporizadores. No enciende un equipo apagado. Los cambios y cancelaciones actualizan el temporizador; salir de la aplicación lo elimina.
 
+Conflictos de grabación, en Grabaciones programadas, muestra las superposiciones de una entrada seleccionada, incluidos los márgenes. Los detalles indican canal, alias de cuenta y período real de grabación. Editar horarios abre el editor existente. La confirmación ofrece estos detalles y Programar de todos modos. Con un límite de grabación conocido se compara la misma cuenta; sin él se muestran superposiciones, sin afirmar un límite del proveedor.
+
+Seleccione los días de repetición en Programar por hora, o en Grabaciones programadas > Repetir los días seleccionados para una grabación pendiente que no sea una regla de serie. Sin días seleccionados, se graba una sola vez. Al crear una grabación, el primer inicio debe caer en un día elegido. Las repeticiones conservan los horarios locales, los intervalos nocturnos y los márgenes; se omiten los intervalos inexistentes por el cambio de hora. Mantenga la aplicación abierta. Se siguen aplicando los límites de conexiones.
+
+Elija Buscar otra emisión en el menú contextual de una grabación pendiente o en el diálogo de conflictos. Se buscan emisiones en los próximos 14 días. Un número de episodio coincidente identifica el mismo episodio. Si solo coincide el título, se indica una posible repetición. Revise la hora y los conflictos antes de confirmar. Los demás horarios se conservan.
+
+En el menú contextual de las grabaciones programadas puede pausar una regla de grabación periódica o de serie entre dos fechas, ambas incluidas. La grabación se reanuda con la siguiente emisión prevista. Puede quitar la pausa antes. Seleccione varias grabaciones futuras para exportarlas a un único archivo .ics con sus márgenes de grabación. Al salir, la aplicación pide confirmación antes de detener una grabación en curso y termina de escribir los archivos. Antes de confirmar, se muestran la primera grabación que se omitirá y la primera posterior a la pausa, si se conocen sus horarios.
+
+En Grabaciones programadas, pulse Ctrl+F para filtrar por título o canal. Puede ver los próximos siete días, las grabaciones fallidas y parciales o las reglas en pausa. Borre la búsqueda y elija Todo para volver a la lista completa.
+
 ### Margen de programación {#schedule-padding}
 
 Los programas rara vez empiezan y terminan exactamente a tiempo. Grabaciones > Margen de programación… fija cuántos minutos antes de un programa comienza una grabación programada, y cuántos minutos después de su fin sigue grabando. Las grabaciones manuales no se ven afectadas. Las descargas de repetición usan los mismos minutos: la ventana de archivo que se pide al proveedor se amplía con ellos siempre que el proveedor pueda servirla, y la descarga se reintenta cuando el archivo llega más corto que el programa.
+
+En el menú contextual de una grabación pendiente, seleccione Ajustar los márgenes de esta grabación. Se conserva el horario original del programa. Para una grabación recurrente también puede aplicar el cambio a las próximas emisiones.
 
 ### Apagado tras las grabaciones {#shutdown-after-recordings}
 
@@ -465,9 +518,13 @@ Preguntas, informes de errores y noticias de versiones:
 - El grupo de Telegram SerrebiProjects: https://t.me/SerrebiProjects
 - Informes de errores y sugerencias en GitHub: https://github.com/serrebidev/Accessible-IPTV-Client/issues
 
-Ayuda > Acerca de… muestra la versión en uso y enlaza ambos. Al reportar un problema, Ayuda > Copiar registro e información de depuración da los detalles necesarios para rastrearlo.
+Ayuda > Acerca de… muestra la versión en uso y enlaza ambos. Al reportar un problema, Ayuda > Copiar registro e información de depuración da los detalles necesarios para rastrearlo. Ayuda > Informar de un problema en GitHub pide un título y una descripción y abre la página de nueva incidencia de GitHub con ambos rellenados y tu versión añadida; inicia sesión y pulsa «Create».
+
+Si el navegador no abre el informe, vuelva a intentarlo o copie el título y la descripción con «Copiar informe».
 
 ## Herramientas personales {#personal-tools}
+
+En una lista de favoritos con nombre, seleccione un canal no disponible y elija Volver a vincular el canal no disponible. Busque el canal de sustitución y confirme la selección. Se conserva su posición en la lista.
 
 Mantenga la aplicación abierta para las grabaciones programadas, recordatorios y avisos de búsquedas guardadas. Los recordatorios y avisos de búsqueda no reactivan el equipo. Las grabaciones pueden solicitar un temporizador en Windows si se activa la opción descrita en Grabaciones programadas.
 
@@ -478,3 +535,5 @@ Mantenga la aplicación abierta para las grabaciones programadas, recordatorios 
 - La exportación cifrada incluye horarios, recordatorios e historial de búsqueda, sin archivos multimedia. La importación muestra cuántos registros reemplazará y cierra la aplicación; vuelva a abrirla para terminar. Finalice antes las grabaciones y descargas. Las grabaciones pasadas o ya iniciadas no se reinician. Las copias antiguas solo reemplazan los ajustes y conservan horarios y recordatorios locales.
 
 Ver > Historial de notificaciones conserva las últimas 200 notificaciones encoladas durante la sesión actual. Seleccione una para leer Detalles; Actualizar renueva la lista y Copiar detalles copia el texto. Se ocultan las credenciales reconocibles en URL y líneas de autenticación tanto en el historial como al copiar. Esto no garantiza que cualquier mensaje carezca de datos privados. Limpiar historial pide confirmación. El historial se pierde al cerrar la aplicación; los archivos de registro existentes no se modifican.
+
+El guardado de recordatorios e historial de búsquedas, el cifrado de copias y las operaciones con archivos se ejecutan en segundo plano. Un fallo de escritura conserva los datos anteriores. Las entradas con estados no válidos se omiten después de preservar el archivo original; si no es posible, se bloquean los cambios. El índice de grabaciones tiene un límite de tamaño común para lectura y escritura; un reemplazo demasiado grande no sobrescribe el anterior.

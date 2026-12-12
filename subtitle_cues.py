@@ -12,15 +12,22 @@ import re
 from pathlib import Path
 from typing import List, NamedTuple, Optional
 
+import i18n
+
 LOG = logging.getLogger(__name__)
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 SPEAKABLE_SUFFIXES = (".srt", ".vtt", ".ass", ".ssa")
+_HUNGARIAN_DOUBLE_ACUTES = (b"\xd5", b"\xdb", b"\xf5", b"\xfb")
+_WEAK_ENCODING_CONFIDENCE = 0.10
 
 _TIME = re.compile(
     r"(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})[ \t]*-->[ \t]*"
     r"(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})(?:[ \t]+[^\r\n]*)?")
-_MARKUP_START = re.compile(r"<|\{\\")
+_MARKUP_START = re.compile(
+    r"</?(?:b|i|u|s|font|span|br|ruby|rt|c|v|lang)(?=[\s./>])[^<>]*>"
+    r"|<(?:(?:\d{2,}):)?\d{2}:\d{2}\.\d{3}>|\{\\", re.IGNORECASE)
+
 _ASS_TIME = re.compile(r"(\d+):(\d{2}):(\d{2})\.(\d{1,3})\Z")
 _DRAWING_MODE = re.compile(r"\\p(\d+)(?=\\|\s|$)")
 
@@ -52,7 +59,13 @@ def _strip_markup(text: str) -> str:
     exhausted = set()
     while match := _MARKUP_START.search(text, scan):
         scan = match.end()
-        closer = ">" if match[0] == "<" else "}"
+        if match[0].startswith("<"):
+            parts.append(text[offset:match.start()])
+            if re.fullmatch(r"<br\s*/?\s*>", match[0], re.IGNORECASE):
+                parts.append(" ")
+            offset = scan
+            continue
+        closer = "}"
         if closer in exhausted:
             continue
         end = text.find(closer, scan)
@@ -197,9 +210,19 @@ def load(path: str) -> List[Cue]:
     except UnicodeDecodeError:
         import chardet
 
-        # chardet can name an encoding Python has no codec for (EUC-TW,
-        # ISO-2022-CN), and the lookup raises before the decode is tried.
-        encoding = chardet.detect(raw).get("encoding") or "cp1252"
+        detected = chardet.detect(raw)
+        encoding = detected.get("encoding") or "cp1252"
+        # A double-acute byte can be a Western European accent instead.
+        # Use the UI language only to trigger a second opinion, and require
+        # the detector to favor Hungarian Windows-1250 over Windows-1252.
+        if ((detected.get("confidence") or 0) < _WEAK_ENCODING_CONFIDENCE
+                and any(marker in raw for marker in _HUNGARIAN_DOUBLE_ACUTES)
+                and i18n.resolved_language() == "hu"):
+            candidate = chardet.detect(raw, include_encodings=("cp1250", "cp1252"))
+            if (candidate.get("language") == "hu"
+                    and (candidate.get("encoding") or "").lower() in {"windows-1250", "cp1250"}):
+                encoding = "cp1250"
+        # Some detector results have no corresponding Python codec.
         try:
             text = raw.decode(encoding, errors="replace")
         except LookupError:

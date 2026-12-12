@@ -7,6 +7,7 @@ never from the imported document. Legacy backups replace settings only.
 import base64
 import copy
 import json
+import logging
 import os
 import re
 import tempfile
@@ -21,6 +22,7 @@ from i18n import gettext as _
 
 LIMIT = 16 * 1024 * 1024
 FORMAT = "accessible-iptv-settings-v2"
+LOG = logging.getLogger(__name__)
 
 
 def sync_directory(path):
@@ -33,7 +35,15 @@ def sync_directory(path):
         os.close(fd)
 
 
-def atomic_json(path, value):
+def _sync_committed_directory(directory):
+    """Keep the caller's result consistent with an already visible commit."""
+    try:
+        sync_directory(directory)
+    except OSError:
+        LOG.warning("Could not sync directory after committing the restore: %s", directory, exc_info=True)
+
+
+def atomic_json(path, value, *, max_bytes=None, require_directory_sync=True):
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=directory, prefix="restore-", suffix=".tmp")
@@ -41,9 +51,14 @@ def atomic_json(path, value):
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(value, handle, ensure_ascii=False, allow_nan=False)
             handle.flush()
+            if max_bytes is not None and os.fstat(handle.fileno()).st_size > max_bytes:
+                raise ValueError(_("Backup file is too large."))
             os.fsync(handle.fileno())
         os.replace(temporary, path)
-        sync_directory(directory)
+        if require_directory_sync:
+            sync_directory(directory)
+        else:
+            _sync_committed_directory(directory)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -75,19 +90,27 @@ def validate(bundle, *, now=None):
         raise ValueError(bad)
     ids = set()
     for job in jobs:
-        if (not isinstance(job, dict) or not isinstance(job.get("id"), str)
-                or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", job["id"]) or job["id"] in ids
-                or job.get("status") not in dvr.ACTIVE_STATUSES | dvr.DONE_STATUSES
+        if not isinstance(job, dict) or not dvr.valid_stored_job(job):
+            raise ValueError(bad)
+        identity = job["id"]
+        # Match the scheduler's lookup keys without rewriting the legacy IDs
+        # in the snapshot or any existing series links.
+        identity_key = str(identity)
+        if (identity_key in ids
+                or isinstance(identity, str) and not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", identity)
                 or not reminders.valid_time(job.get("start_ts"))
                 or not reminders.valid_time(job.get("stop_ts"))
                 or job["stop_ts"] <= job["start_ts"]
                 or not isinstance(job.get("channel"), dict)
                 or not isinstance(job.get("program"), dict)
+                or (job.get("title") is not None and not isinstance(job["title"], str))
                 or not isinstance(job.get("format"), str)):
             raise ValueError(bad)
-        ids.add(job["id"])
+        ids.add(identity_key)
         if (job["status"] in {dvr.STATUS_RECORDING, dvr.STATUS_STOPPING}
                 or job["status"] == dvr.STATUS_SCHEDULED and job["start_ts"] <= now):
+            if job.get('repeat') in dvr.TIME_REPEATS:
+                job['restore_next_occurrence'] = True
             job.update(status=dvr.STATUS_MISSED, message="")
         job["recording_id"] = None
     rows = data["reminders"]
@@ -144,9 +167,9 @@ def pending_path(targets):
 
 def stage_restore(bundle, targets):
     checked = validate(bundle)
-    if len(json.dumps(checked).encode()) > LIMIT:
-        raise ValueError(_("Backup file is too large."))
-    atomic_json(pending_path(targets), checked)
+    # Startup can replay the journal from the moment the rename succeeds.
+    # Reporting failure after that point would leave a refused restore queued.
+    atomic_json(pending_path(targets), checked, max_bytes=LIMIT, require_directory_sync=False)
 
 
 def apply_pending(targets=None):
@@ -157,10 +180,31 @@ def apply_pending(targets=None):
     bundle = validate(read_json(pending))
     for key, value in bundle.items():
         if key == "jobs":
-            value = {"version": 1, "jobs": value}
+            jobs = {str(job['id']): job for job in value}
+            def slot(job):
+                start = job['start_ts'] + dvr._number(job.get('pre_padding_minutes')) * 60
+                end = job['stop_ts'] - dvr._number(job.get('post_padding_minutes')) * 60
+                return (reminders.channel_key(job.get('channel')), job.get('title') or '', job.get('repeat'),
+                        tuple(sorted(set(job['weekdays']))) if job.get('repeat') == 'weekdays' else (), start, end)
+            existing = {slot(job) for job in value if job.get('repeat') in dvr.TIME_REPEATS}
+            now = time.time()
+            for job in value:
+                if (job.pop('restore_next_occurrence', False) and job['status'] == dvr.STATUS_MISSED
+                        and job.get('repeat') in dvr.TIME_REPEATS):
+                    try:
+                        successor = dvr.next_time_occurrence(job, now, future_only=True)
+                    except (ValueError, OverflowError, OSError):
+                        # Preserve the missed job and finish restoring the
+                        # other data if the local calendar has no successor.
+                        LOG.warning("Could not restore the next occurrence of %s", job["id"], exc_info=True)
+                        continue
+                    if slot(successor) not in existing:
+                        jobs.setdefault(str(successor['id']), successor)
+                        existing.add(slot(successor))
+            value = {"version": 1, "jobs": list(jobs.values())}
         elif key == "reminders":
             value = {"version": 1, "reminders": value}
         atomic_json(targets[key], value)
     os.unlink(pending)
-    sync_directory(os.path.dirname(os.path.abspath(pending)))
+    _sync_committed_directory(os.path.dirname(os.path.abspath(pending)))
     return True
