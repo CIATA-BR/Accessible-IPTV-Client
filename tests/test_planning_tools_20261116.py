@@ -50,15 +50,15 @@ def test_bad_reminder_is_preserved_while_valid_reminders_remain_usable(tmp_path)
 
 
 def test_preservation_failure_blocks_reminder_writes(tmp_path, monkeypatch):
-    import shutil
     path = tmp_path / 'reminders.json'
     path.write_text(json.dumps({'version': 1, 'reminders': [dict(reminder(), status={})]}))
     original = path.read_bytes()
-    monkeypatch.setattr(shutil, 'copyfileobj', lambda *args: (_ for _ in ()).throw(OSError('full')))
+    monkeypatch.setattr(reminders.os, 'fsync', lambda *_args: (_ for _ in ()).throw(OSError('full')))
     store = reminders.ReminderStore(str(path))
     with pytest.raises(OSError):
         store.remove()
     assert path.read_bytes() == original
+    assert not list(tmp_path.glob('reminders.json.corrupt-*'))
 
 
 def test_writer_can_read_its_own_large_multibyte_index(tmp_path):
