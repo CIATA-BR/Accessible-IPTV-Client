@@ -58,24 +58,40 @@ def test_legacy_export_checks_the_encrypted_file_size_before_replacement(tmp_pat
 
 def test_concurrent_legacy_exports_use_independent_temporary_files(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
-    from threading import Barrier
+    from threading import Barrier, Lock
+    from time import sleep
 
     path = tmp_path / "settings.aiptv"
     configs = [{"playlists": [name], "epgs": []} for name in ("first", "second")]
     both_ready = Barrier(2, timeout=10)
     atomic_replace = settings_backup.os.replace
+    fsync = settings_backup.os.fsync
+    replacing = Lock()
+    temporary_paths = set()
 
-    def replace_together(temporary, destination):
+    def ready_to_replace(fd):
+        fsync(fd)
         both_ready.wait()
-        atomic_replace(temporary, destination)
 
-    monkeypatch.setattr(settings_backup.os, "replace", replace_together)
+    def verify_serial_replacement(temporary, destination):
+        assert replacing.acquire(blocking=False), "backup replacements overlapped"
+        try:
+            assert temporary not in temporary_paths
+            temporary_paths.add(temporary)
+            sleep(0.05)  # Let the second ready writer reach the replacement.
+            atomic_replace(temporary, destination)
+        finally:
+            replacing.release()
+
+    monkeypatch.setattr(settings_backup.os, "fsync", ready_to_replace)
+    monkeypatch.setattr(settings_backup.os, "replace", verify_serial_replacement)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = [pool.submit(settings_backup.export_settings, str(path), cfg, "secret")
                    for cfg in configs]
         for result in results:
             result.result(timeout=12)
 
+    assert len(temporary_paths) == 2
     assert settings_backup.import_settings(str(path), "secret") in configs
     assert list(tmp_path.iterdir()) == [path]
 

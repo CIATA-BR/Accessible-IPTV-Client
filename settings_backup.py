@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -13,6 +14,7 @@ from i18n import gettext as _
 
 _ITERATIONS = 600_000
 _MAX_BACKUP_BYTES = 16 * 1024 * 1024
+_REPLACE_LOCK = threading.Lock()
 
 
 def _cipher(password: str, salt: bytes) -> Fernet:
@@ -43,7 +45,10 @@ def export_settings(path: str, config: dict, password: str) -> None:
             output.write(encoded)
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temp_path, destination)
+        # Windows can reject overlapping replacements of the same path.
+        # Only serialize the final swap, not encryption or temporary writes.
+        with _REPLACE_LOCK:
+            os.replace(temp_path, destination)
     finally:
         Path(temp_path).unlink(missing_ok=True)
 
