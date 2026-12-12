@@ -1,16 +1,16 @@
-name: IPTV upstream baseline comparison
+name: IPTV Windows integration diagnosis
 on:
   push:
     branches: [ops/forgejo-baseline-20261211]
 permissions:
   contents: read
 jobs:
-  compare:
+  diagnose:
     runs-on: windows-latest
-    timeout-minutes: 18
-    name: Compare upstream and patched IPTV on the same runner
+    timeout-minutes: 20
     env:
       BASE: 64efe0f2a4b12855d00b63e7246f5bc87a1a44e6
+      CANDIDATE: 66c1a075a91b062c4c8869a82fa59ed17dd0ba8b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -18,42 +18,66 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
-      - name: Prepare original and patched copies at the exact pilot base
+      - name: Prepare both exact revisions
         id: setup
         shell: bash
         run: |
           set -euo pipefail
-          git show HEAD:ops/forgejo/iptv-aviso-historico.patch > "$RUNNER_TEMP/iptv.patch"
-          git -c core.autocrlf=false clone --no-tags https://git.serrebiradio.com/serrebi/Accessible-IPTV-Client.git "$RUNNER_TEMP/iptv-baseline"
-          cd "$RUNNER_TEMP/iptv-baseline"
-          git switch --detach "$BASE"
-          git worktree add --detach "$RUNNER_TEMP/iptv-candidate" "$BASE"
-          git -C "$RUNNER_TEMP/iptv-candidate" apply --check "$RUNNER_TEMP/iptv.patch"
-          git -C "$RUNNER_TEMP/iptv-candidate" apply "$RUNNER_TEMP/iptv.patch"
-          python -m pip install -r requirements.txt
-      - name: Run the three failing tests without the patch
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/iptv-baseline"
-          python -m pytest -q --tb=short -rA \
-            tests/test_planning_tools_20261116.py::test_current_hungarian_release_notes_have_no_untranslated_entries \
-            tests/test_recording_guide_changes.py::test_current_release_note_is_compiled_in_hungarian \
-            tests/test_recording_regressions_11525.py::test_main_window_recording_writes_readable_media_with_real_ffmpeg
-      - name: Run the same three tests with the patch
+          git init "$RUNNER_TEMP/iptv-revisions"
+          cd "$RUNNER_TEMP/iptv-revisions"
+          export GIT_LFS_SKIP_SMUDGE=1
+          git fetch --no-tags https://github.com/CIATA-BR/Accessible-IPTV-Client.git "$CANDIDATE"
+          test "$(git rev-parse "$CANDIDATE^1^2")" = "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/iptv-original" "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/iptv-integrated" "$CANDIDATE"
+          python -m pip install -r "$RUNNER_TEMP/iptv-integrated/requirements.txt"
+      - name: Compare concurrent exports on both revisions
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/iptv-candidate"
-          python -m pytest -q --tb=short -rA \
-            tests/test_planning_tools_20261116.py::test_current_hungarian_release_notes_have_no_untranslated_entries \
-            tests/test_recording_guide_changes.py::test_current_release_note_is_compiled_in_hungarian \
-            tests/test_recording_regressions_11525.py::test_main_window_recording_writes_readable_media_with_real_ffmpeg
-      - name: Run the playback history regression tests
+          $failed = $false
+          foreach ($name in @('original', 'integrated')) {
+            Push-Location (Join-Path $env:RUNNER_TEMP "iptv-$name")
+            try {
+              $failures = 0
+              foreach ($attempt in 1..8) {
+                Write-Host "$name export attempt $attempt"
+                python -m pytest -q --tb=short tests/test_settings_backup.py::test_concurrent_legacy_exports_use_independent_temporary_files
+                if ($LASTEXITCODE -ne 0) { $failures++; $failed = $true }
+              }
+              Write-Host "$name export: $failures of 8 attempts failed"
+            } finally { Pop-Location }
+          }
+          if ($failed) { exit 1 }
+      - name: Compare both FFmpeg tests with the same executable
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/iptv-candidate"
-          python -m pytest -q --tb=short tests/test_resume_library.py
+          Push-Location $env:RUNNER_TEMP
+          try {
+            $ffmpeg = (Get-Command ffmpeg.exe -CommandType Application -ErrorAction Stop).Source
+            & $ffmpeg -version
+            if ($LASTEXITCODE -ne 0) { throw "Runner FFmpeg is not executable" }
+          } finally { Pop-Location }
+          $failed = $false
+          foreach ($name in @('original', 'integrated')) {
+            Push-Location (Join-Path $env:RUNNER_TEMP "iptv-$name")
+            try {
+              $item = Get-Item ffmpeg.exe -ErrorAction SilentlyContinue
+              if ($item -and $item.Length -lt 1024 -and (Get-Content $item -TotalCount 1) -eq 'version https://git-lfs.github.com/spec/v1') {
+                Write-Host "$name checkout contains an LFS pointer at ffmpeg.exe"
+                Move-Item -LiteralPath $item.FullName -Destination 'ffmpeg.exe.lfs-pointer'
+              }
+              Copy-Item -LiteralPath $ffmpeg -Destination ffmpeg.exe -ErrorAction Stop
+              Write-Host "$name tests with verified FFmpeg"
+              python -m pytest -q --tb=short -rA tests/test_recording_regressions_11525.py::test_main_window_recording_writes_readable_media_with_real_ffmpeg tests/test_recording_workflows_11523.py::test_local_excerpt_encodes_audio_and_does_not_replace_existing_output
+              if ($LASTEXITCODE -ne 0) { $failed = $true }
+            } finally { Pop-Location }
+          }
+          if ($failed) { exit 1 }
+      - name: Verify reminder backup failure does not overwrite data
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          Set-Location (Join-Path $env:RUNNER_TEMP 'iptv-integrated')
+          python -m pytest -q --tb=short -rA tests/test_planning_tools_20261116.py::test_preservation_failure_blocks_reminder_writes
