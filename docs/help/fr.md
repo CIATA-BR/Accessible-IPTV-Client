@@ -71,7 +71,7 @@ La liste des catégories contient les groupes de chaînes de vos listes. Ses pre
 
 ### Recherche {#search}
 
-Tapez dans le champ Rechercher pour filtrer la liste des chaînes, puis appuyez sur Entrée ou Tab pour appliquer le filtre et continuer. Chercher dans Toutes les chaînes interroge aussi le guide de programmes ; une recherche sur le titre d'une émission peut donc lister les chaînes qui la diffusent. Videz le champ et appuyez sur Entrée pour revoir toute la catégorie.
+Saisissez tout ou partie du nom de la chaîne, puis appuyez sur Entrée ou Tab. Effacez le champ et appuyez sur Entrée pour retrouver toute la catégorie. Pour rechercher par titre une émission en cours, appuyez sur Ctrl+W et utilisez le filtre.
 
 ### La liste des chaînes {#channel-list}
 
@@ -102,6 +102,8 @@ Les favoris sont stockés par fournisseur et chaîne, pas par adresse de flux ; 
 
 Affichage > Récemment regardés répertorie les chaînes que vous avez écoutées. Affichage > Chaîne précédente (Ctrl+0) revient à la chaîne que vous avez regardée avant celle-ci.
 
+Dans les listes de favoris, exportez une seule liste en conservant son ordre, sans adresse de flux ni identifiants. Importez-la sur l’autre ordinateur sous un nouveau nom. Vérifiez les correspondances et choisissez une chaîne locale en cas d’ambiguïté. Les entrées non associées gardent leur place et peuvent être rattachées plus tard.
+
 ## Vidéo à la demande {#video-on-demand}
 
 Affichage > Vidéo à la demande (films && séries) bascule la liste des catégories des chaînes en direct vers les films et séries de votre fournisseur. Les catégories s'appellent Movies ou Series suivis de la catégorie du fournisseur. Choisir une série liste ses épisodes dans l'ordre des saisons et des épisodes. Appuyez sur Entrée pour lire un film ou un épisode.
@@ -111,6 +113,10 @@ Affichage > TV en direct && Rattrapage revient aux chaînes en direct. Le champ 
 La vidéo à la demande fonctionne mieux avec les comptes Xtream Codes, qui décrivent correctement leur catalogue. Pour les simples listes M3U, le programme reconnaît les films et les séries d'après leurs noms de groupe et leur numérotation d'épisodes.
 
 Lecteur > Lire automatiquement l’épisode suivant est désactivé par défaut. S’il est activé, un épisode terminé normalement déclenche un compte à rebours de dix secondes avant l’épisode suivant identifié. Lire maintenant démarre immédiatement ; Annuler ou Échap empêche la suite. Un arrêt manuel ou une erreur prématurée ne la déclenche pas. Changer de lecture ou de liste invalide une continuation devenue obsolète ; sans épisode suivant identifié sans ambiguïté, la lecture s’arrête.
+
+Lecture > Épisode précédent (Ctrl+Page précédente) et Épisode suivant (Ctrl+Page suivante) permettent de changer d’épisode dans la série actuelle. Les raccourcis sont configurables. La lecture continue pendant la recherche. Un épisode indisponible ou ambigu ne provoque aucun changement. Une nouvelle lecture ou un changement de liste invalide la recherche précédente.
+
+Continuer à regarder propose un choix de type : vidéo à la demande ou enregistrements. Les positions locales restent séparées. Leur vérification recherche en arrière-plan dans les seuls dossiers configurés et exige un chemin et des caractéristiques de fichier identiques. Les fichiers absents ou remplacés ne sont pas lus. La suppression des positions concerne seulement le type sélectionné.
 
 ## Gestionnaire de listes de lecture {#playlist-manager}
 
@@ -164,6 +170,8 @@ Si un guide importé n'apparaît pas pour une chaîne, vérifiez qu'une de vos s
 
 ### À l'affiche maintenant {#whats-on-now}
 
+Dans le guide des programmes par horaire, indiquez la date et l’heure locales. Choisissez toutes les chaînes, les favoris ou une liste nommée, puis Afficher les émissions. Chaque ligne présente la chaîne, le titre et les heures de début et de fin. Vous pouvez programmer un enregistrement ou un rappel pour l’émission sélectionnée.
+
 Fichier > À l'affiche maintenant (Ctrl+W) liste chaque émission à l'antenne en ce moment sur toutes les chaînes, sous la forme « émission - chaîne ».
 
 - Taper des lettres saute à la première émission qui commence par elles.
@@ -172,6 +180,8 @@ Fichier > À l'affiche maintenant (Ctrl+W) liste chaque émission à l'antenne e
 - Programmer l'enregistrement, ou le menu de l'émission, programme son enregistrement.
 - Échap ferme la fenêtre.
 
+Dans le guide par horaire, choisissez une ligne puis Détails de l’émission pour lire le résumé, le titre et le numéro de l’épisode si le guide les fournit. Échap ramène à la ligne sélectionnée.
+
 ### Guide de la chaîne (Afficher l'EPG) {#channel-epg}
 
 Afficher l'EPG…, dans le menu d'une chaîne, liste les émissions de cette chaîne de celle à l'antenne jusqu'où va le guide. L'émission à l'antenne vient en premier.
@@ -179,6 +189,12 @@ Afficher l'EPG…, dans le menu d'une chaîne, liste les émissions de cette cha
 - Tab alterne entre la liste et la description de l'émission surlignée.
 - La touche Applications ou Shift+F10 sur une émission propose Programmer l'enregistrement.
 - Échap ferme la fenêtre.
+
+Le rappel propose Rappeler dans 5 minutes et, avant le début, Rappeler au début de l’émission. Le report est enregistré et conservé après redémarrage ; il doit précéder la fin de l’émission. Fermer acquitte l’avis. L’application doit fonctionner ; ces rappels ne réveillent pas l’ordinateur.
+
+Exporter vers un calendrier, dans le menu contextuel d’une émission ou pour un rappel sélectionné, enregistre un fichier .ics. Il contient le titre, la chaîne et les horaires de début et de fin en UTC, que le calendrier peut afficher dans son fuseau. Cela ne programme ni enregistrement ni réveil et ne lance pas la lecture.
+
+Dans les rappels d’émissions, consultez les changements du guide pour comparer l’ancien horaire au nouveau, puis confirmez votre choix. Si le rappel a été reporté, vous pouvez conserver le décalage par rapport à la nouvelle heure de début ou rétablir le délai habituel. Cochez la case de notification pour être averti après les mises à jour du guide.
 
 ## Rattrapage {#catch-up}
 
@@ -235,6 +251,8 @@ Activer / Désactiver le son coupe le son du lecteur intégré sans interrompre 
 
 Dans le menu Lecture du lecteur intégré, Ajouter un signet nommé mémorise la position actuelle d’un contenu à la demande ou d’un enregistrement local. Le déplacement et une durée connue sont nécessaires. Signets nommés affiche les signets du contenu actuel : Entrée ou Aller au signet rejoint la position ; Renommer et Supprimer gèrent l’entrée choisie. Chaque nom doit être unique pour ce contenu. Jusqu’à 1000 signets peuvent être conservés, indépendamment de la position de reprise automatique.
 
+Si la mémoire tampon locale est active, Lecture > Enregistrer les dernières minutes crée un fichier MPEG-TS. Indiquez la durée en secondes et choisissez un nouveau nom de fichier. L’extrait commence au début d’un segment complet et peut donc démarrer un peu plus tôt. L’exportation peut être annulée.
+
 ### Pistes audio {#audio-tracks}
 
 Les chaînes peuvent porter plusieurs pistes audio, comme d'autres langues ou l'audiodescription. Appuyez sur A pour passer à la piste suivante, utilisez Lecture > Piste audio, ou Tab jusqu'à Choisir la piste audio, qui nomme toujours la piste en lecture.
@@ -243,9 +261,18 @@ Une piste choisie est mémorisée pour cette chaîne et revient la prochaine foi
 
 ### Lecture des sous-titres {#subtitle-speech}
 
+Pendant la lecture d’un enregistrement MKV local, choisissez **Lire une piste de sous-titres intégrée à voix haute** dans le menu de lecture, puis sélectionnez la langue et la piste. Activez la lecture à voix haute des sous-titres pour entendre le texte en synchronisation avec l’enregistrement. Vous pouvez aussi réécouter le sous-titre actuel ou précédent. Les pistes constituées d’images sont signalées. Changer de source de sous-titres ou arrêter la lecture met fin à la lecture de cette piste.
+
 Le texte des sous-titres apparaît dans la vidéo lorsque le flux le fournit. Lecture > Charger le fichier de sous-titres accepte un fichier de sous-titres externe. Activez Lecture > Lire les sous-titres à voix haute (Maj+S) et la voix sélectionnée lit chaque sous-titre d'un fichier SRT, ASS, SSA ou WebVTT chargé au moment où il apparaît, même lorsque la fenêtre du lecteur est masquée. Le sous-titre en cours s'affiche aussi sous forme de texte à la fin des commandes du lecteur. Le lecteur intégré ne peut pas encore lire à voix haute les sous-titres inclus dans le flux.
 
 Lecture > Lire le sous-titre actuel (C) lit le sous-titre à l'écran, ou le dernier affiché s'il n'y en a aucun à l'écran. Lecture > Sous-titre précédent (Page précédente) et Sous-titre suivant (Page suivante) parcourent les sous-titres déjà affichés, pour réentendre une ligne manquée. Ils ne lisent jamais en avance sur la lecture et fonctionnent que Lire les sous-titres à voix haute soit activé ou non. Sous Windows, Options > Lecture des sous-titres > Débit de la voix de l’application… règle le débit de -10 à 10 ; 0 correspond au débit normal. La vitesse de lecture du média et les réglages du lecteur d’écran restent inchangés.
+
+Lecture > Synchronisation des sous-titres (Ctrl+Maj+T) règle un décalage maximal de dix minutes dans chaque sens, en millisecondes par pas de 500 ms. Une valeur positive retarde l’affichage et la lecture vocale des fichiers de sous-titres. Réinitialiser règle zéro ; Annuler conserve la valeur précédente. Un nouveau média réinitialise le réglage. La vitesse du média et du lecteur d’écran reste inchangée.
+
+Pendant la lecture d’un enregistrement local, le menu Lecture permet de rechercher du texte dans un fichier de sous-titres chargé ou dans une piste de texte intégrée. Sélectionnez un résultat et appuyez sur Entrée pour y accéder. La vitesse de lecture est réglable de 0,75× à 2×. Choisissez « Vitesse normale » pour revenir à 1×.
+
+Dans Lecture, **Enregistrer la transcription des sous-titres** exporte la piste textuelle avec ses repères temporels. Dans les résultats de recherche, sélectionnez des lignes et choisissez **Enregistrer les sous-titres sélectionnés**. Pour atteindre un repère, sélectionnez une seule ligne et appuyez sur Entrée.
+
 ### Périphérique de sortie audio {#audio-output-device}
 
 Lecture > Périphérique de sortie audio… (D) choisit les haut-parleurs ou le casque que le lecteur utilise, par exemple pour éloigner le son du téléviseur de votre lecteur d'écran. Par défaut du système suit le périphérique par défaut de Windows. Le choix est mémorisé.
@@ -279,6 +306,10 @@ Les enregistrements suivent le même choix. Un enregistrement audio seul garde l
 
 ## Enregistrements {#recordings}
 
+Sélectionnez un ou plusieurs enregistrements dans la bibliothèque et ajoutez-les à la file de lecture. Ouvrez la file pour en vérifier l’ordre. Déplacez la sélection avec Ctrl+Flèche haut ou bas et retirez-la avec Suppr. Chaque enregistrement démarre au début. L’arrêt du lecteur interrompt la séquence. Vous pouvez aussi demander l’arrêt à la fin de l’enregistrement en cours. La file s’arrête si un fichier manque, a changé ou est encore en cours d’enregistrement. Dans **Chapitres de l’enregistrement**, sélectionnez un chapitre d’après son nom et son heure de début, puis appuyez sur Entrée.
+
+Dans la bibliothèque d’enregistrements, sélectionnez un fichier et ouvrez la liste des incidents horodatés. Appuyez sur Entrée sur un incident pour lancer le lecteur intégré à cet endroit. Les positions estimées sont signalées. Le journal correspondant au fichier est nécessaire.
+
 Le programme peut enregistrer n'importe quelle chaîne dans un fichier pendant que vous regardez autre chose, ou sans rien lire du tout.
 
 - Enregistrements > Démarrer l'enregistrement (Ctrl+Shift+R) enregistre la chaîne surlignée. Appuyé de nouveau, il s'arrête.
@@ -290,7 +321,7 @@ Le programme peut enregistrer n'importe quelle chaîne dans un fichier pendant q
 
 Enregistrer ce que vous regardez dans le lecteur intégré utilise la même connexion au fournisseur ; cela fonctionne donc même avec les comptes qui n'autorisent qu'un flux à la fois.
 
-L'arrêt d'un enregistrement peut prendre un moment, le temps de finaliser son fichier. Quand l'application se ferme, les enregistrements encore en cours sont eux aussi arrêtés ; le programme leur laisse d'abord un court délai pour finaliser leurs fichiers.
+Quand vous arrêtez un enregistrement ou quittez l’application, celle-ci laisse le temps de terminer l’écriture du fichier. Le délai dépend du fichier et du format d’enregistrement.
 
 Enregistrements > Surveillance de l’espace d’enregistrement vérifie l’espace libre toutes les cinq secondes pendant l’enregistrement. L’avertissement est activé par défaut en dessous de 1024 MiB. L’arrêt automatique est désactivé par défaut ; activez-le et choisissez un seuil, initialement de 256 MiB, pour demander la fermeture propre des fichiers avant que le lecteur soit plein. Le seuil d’avertissement ne doit pas être inférieur au seuil d’arrêt. Un avertissement commun concerne tous les enregistrements sur un même lecteur ; si l’arrêt est activé, ils sont tous arrêtés. Cette vérification ne réserve pas d’espace et ne garantit pas la fermeture des fichiers sur un lecteur plein ou déconnecté.
 
@@ -300,16 +331,26 @@ Recherchez par titre, chaîne ou date. Lire / Reprendre ouvre le fichier et prop
 
 Déplacer dans la corbeille des enregistrements place le fichier dans la corbeille de l’application à l’intérieur de son dossier d’enregistrement, sans libérer d’espace. Afficher les enregistrements supprimés les rend visibles. Restaurer l’enregistrement remet le fichier dans son dossier d’origine sans écraser un fichier existant. Dans cette vue, Supprimer le fichier d’enregistrement le supprime définitivement après confirmation. Retirer une entrée des Enregistrements programmés ne supprime pas le fichier multimédia.
 
+Tous les dossiers d’enregistrements réunit les dossiers configurés. Filtrez par état et triez par date, titre, durée ou taille ; Ordre décroissant inverse le tri. Ctrl+A sélectionne toutes les lignes visibles ; le nombre et la taille totale sont affichés. Corbeille, suppression définitive et restauration acceptent plusieurs fichiers ; lecture et renommage exigent une seule sélection. L’analyse et le filtrage s’effectuent en arrière-plan ; fermer ne suspend pas une action confirmée.
+
+Bibliothèque d’enregistrements > Exporter la liste au format CSV enregistre la liste filtrée et triée avec titre, chaîne, date, durée, état et taille. Les chemins et URL de diffusion sont exclus ; les préfixes de formules dans le texte sont protégés. À la fermeture, la bibliothèque mémorise le dossier, la recherche, le filtre et le tri. Les enregistrements supprimés sont toujours masqués à la réouverture. Les exports sont effectués uniquement sur demande, sans réexaminer les médias.
+
+Dans l’éditeur de la file, **Enregistrer la file** conserve les enregistrements restants dans leur ordre. La même fenêtre permet de charger ou de supprimer une file enregistrée. Chaque fichier est vérifié à son tour. Dans **Notifications d’enregistrement**, choisissez une boîte de dialogue, une annonce ou seulement l’historique pour les débuts et fins d’enregistrement réussis. Pour enregistrer un extrait, créez un signet nommé dans un fichier local, choisissez **Enregistrer un extrait** dans Lecture, puis définissez les bornes. La vidéo et l’audio sont enregistrés dans un nouveau MKV en arrière-plan.
+
 ### Format d'enregistrement {#recording-formats}
 
 Enregistrements > Format d'enregistrement choisit comment les enregistrements sont sauvegardés :
 
 - Qualité du fournisseur (copie, MKV) : le flux exactement tel que diffusé, avec toutes les pistes audio et de sous-titres. Garde tout ce que le fournisseur envoie.
-- Qualité du fournisseur (copie, MP4) : la même image et le même son dans un fichier MP4, que plus d'appareils lisent, sans sous-titres ni télétexte.
+- Le format MP4 conserve la vidéo et encode toutes les pistes audio en AAC avec un débit cible de 192 kbit/s par piste. Les sous-titres et le télétexte sont exclus. Le format MKA conserve toutes les pistes audio dans leur encodage d’origine.
 - Réencodage x264 (MKV ou MP4) : un fichier réencodé plus petit. Utilise beaucoup plus de temps processeur.
 - Audio seulement (MP3 V0, FLAC, WAV, AAC M4A ou Opus) : le son seul, utile pour la radio.
 
 ### Enregistrements programmés {#scheduled-recordings}
+
+Dans les enregistrements programmés, **Vérifier les changements du guide** recherche l’émission sur la même chaîne jusqu’à six heures avant ou après l’heure initiale. Comparez les horaires, les marges et les éventuels conflits avant de confirmer. Les enregistrements manuels et ceux qui se répètent à heure fixe conservent leurs horaires. Vous pouvez activer les notifications après une mise à jour du guide. La recherche d’une autre diffusion inclut celles proposées à la même heure par une autre source. Si le compte a une limite, le nombre de connexions nécessaires et le maximum autorisé sont indiqués.
+
+Dans le menu contextuel d’un enregistrement récurrent en attente, choisissez Ignorer uniquement cette occurrence. Après confirmation, l’application indique le prochain horaire. Vous pouvez récupérer un enregistrement manqué, en échec ou partiel dans un fichier distinct si l’émission figure encore dans les archives et qu’une connexion d’enregistrement est disponible.
 
 Pour enregistrer une émission à venir, choisissez Programmer l'enregistrement sur une émission dans Afficher l'EPG…, À l'affiche maintenant ou une ligne d'émission dans les résultats de recherche. Programmer l'enregistrement sur une chaîne ouvre son guide pour que vous choisissiez d'abord l'émission.
 
@@ -335,9 +376,21 @@ Sous Windows, Enregistrements > Empêcher la mise en veille automatique pendant 
 
 Sortir de veille pour les enregistrements programmés (Windows) est désactivé par défaut. Une fois activé, il demande un minuteur de réveil 60 secondes avant le début du prochain enregistrement, marge de début comprise. L’application doit rester ouverte ; le matériel et les réglages d’alimentation doivent prendre en charge ces minuteurs. Un ordinateur arrêté ne peut pas être démarré. Modifier ou annuler la programmation met le minuteur à jour ; quitter l’application le supprime.
 
+Conflits d’enregistrement, dans Enregistrements programmés, présente les chevauchements de l’entrée sélectionnée, marges comprises. Les détails indiquent la chaîne, l’alias du compte et la période réelle. Modifier les horaires ouvre l’éditeur existant. La confirmation propose ces détails et Programmer quand même. Un budget connu limite la comparaison au même compte ; sinon, les chevauchements ne prétendent pas représenter une limite du fournisseur.
+
+Choisissez les jours de répétition dans Programmer par horaire, ou dans Enregistrements programmés > Répéter les jours choisis pour un enregistrement en attente qui n’est pas une règle de série. Sans jour sélectionné, l’enregistrement est unique. À la création, le premier départ doit correspondre à un jour choisi. Les répétitions conservent les horaires locaux, les passages à minuit et les marges ; les périodes inexistantes lors du changement d’heure sont ignorées. L’application doit rester ouverte. Les limites de connexions restent applicables.
+
+Sélectionnez Chercher une autre diffusion dans le menu contextuel d’un enregistrement prévu ou dans la fenêtre des conflits. La recherche porte sur les 14 prochains jours. Un numéro d’épisode identique désigne le même épisode. Un titre identique seul indique une rediffusion possible. Vérifiez l’horaire et les conflits avant de confirmer. Les autres occurrences gardent leur horaire.
+
+Dans le menu contextuel des enregistrements programmés, vous pouvez suspendre une règle récurrente ou une série entre deux dates incluses. L’enregistrement reprend à la prochaine diffusion prévue. Vous pouvez lever la suspension plus tôt. Sélectionnez plusieurs enregistrements à venir pour les exporter dans un seul fichier .ics avec leurs marges. À la fermeture, l’application demande confirmation avant d’arrêter un enregistrement en cours et termine l’écriture des fichiers. Avant de confirmer, vous pouvez consulter les horaires du premier enregistrement suspendu et du premier enregistrement après la pause, s’ils sont connus.
+
+Dans Enregistrements programmés, utilisez Ctrl+F pour filtrer par titre ou chaîne. Affichez les sept prochains jours, les échecs et enregistrements partiels ou les règles suspendues. Effacez la recherche et choisissez Tout pour retrouver la liste complète.
+
 ### Marge de programmation {#schedule-padding}
 
 Les émissions commencent et finissent rarement exactement à l'heure. Enregistrements > Marge de programmation… fixe combien de minutes avant une émission un enregistrement programmé commence, et combien de minutes après sa fin il continue d'enregistrer. Les enregistrements manuels ne sont pas concernés. Les téléchargements de rattrapage utilisent les mêmes minutes : la plage d'archive demandée au fournisseur est élargie d'autant chaque fois qu'il peut la fournir, et le téléchargement est relancé quand le fichier reçu est plus court que l'émission.
+
+Dans le menu contextuel d’un enregistrement prévu, choisissez Marges de cet enregistrement. Les horaires d’origine de l’émission sont conservés. Pour un enregistrement récurrent, vous pouvez également appliquer ces marges aux prochaines occurrences.
 
 ### Éteindre après les enregistrements {#shutdown-after-recordings}
 
@@ -465,9 +518,13 @@ Questions, rapports de bogues et nouvelles des versions :
 - Le groupe Telegram SerrebiProjects : https://t.me/SerrebiProjects
 - Rapports de bogues et suggestions sur GitHub : https://github.com/serrebidev/Accessible-IPTV-Client/issues
 
-Aide > À propos… montre la version en cours d'exécution et lie les deux. Quand vous signalez un problème, Aide > Copier le journal et les informations de débogage donne les détails nécessaires pour le retrouver.
+Aide > À propos… montre la version en cours d'exécution et lie les deux. Quand vous signalez un problème, Aide > Copier le journal et les informations de débogage donne les détails nécessaires pour le retrouver. Aide > Signaler un problème sur GitHub demande un titre et une description, puis ouvre la page de nouveau ticket GitHub avec les deux remplis et votre version ajoutée ; connectez-vous et appuyez sur « Create ».
+
+Si le navigateur ne s’ouvre pas, choisissez « Réessayer » ou « Copier le signalement » pour conserver le titre et la description.
 
 ## Outils personnels {#personal-tools}
+
+Dans une liste de favoris nommée, sélectionnez une chaîne indisponible, puis Réassocier une chaîne indisponible. Recherchez sa remplaçante et confirmez votre choix. L’entrée conserve sa place dans la liste.
 
 Gardez l’application ouverte pour les enregistrements programmés, rappels et alertes de recherches enregistrées. Les rappels et alertes de recherche ne réveillent pas l’ordinateur. Les enregistrements peuvent demander un minuteur de réveil sous Windows si l’option décrite dans Enregistrements programmés est activée.
 
@@ -478,3 +535,5 @@ Gardez l’application ouverte pour les enregistrements programmés, rappels et 
 - L'export chiffré inclut désormais les programmations, rappels et historiques de recherche, sans fichiers multimédias. L'import affiche les nombres remplacés et ferme l'application ; rouvrez-la pour terminer. Terminez d'abord les enregistrements et téléchargements. Les enregistrements passés ou déjà démarrés ne reprennent pas. Les anciennes sauvegardes remplacent uniquement les paramètres et conservent les programmations et rappels locaux.
 
 Affichage > Historique des notifications conserve les 200 dernières notifications mises en file pendant la session actuelle. Sélectionnez une entrée pour lire Détails ; Actualiser recharge la liste et Copier les détails copie le texte. Les identifiants reconnaissables dans les URL et les lignes d’authentification sont masqués dans l’historique et le texte copié. Cela ne garantit pas l’absence de données privées dans tout message. Effacer l’historique demande confirmation. L’historique disparaît à la fermeture ; les fichiers journaux existants restent inchangés.
+
+L’écriture des rappels et de l’historique des recherches, le chiffrement des sauvegardes et leurs opérations sur fichiers s’effectuent en arrière-plan. Un échec d’écriture conserve les données précédentes. Les entrées dont l’état est invalide sont ignorées après conservation du fichier d’origine ; si celle-ci échoue, les modifications sont bloquées. L’index des enregistrements partage une limite de taille en lecture et en écriture ; un remplacement trop volumineux n’écrase pas l’ancien index.

@@ -592,6 +592,15 @@ def resolve_internal_player_settings(cfg: Dict) -> InternalPlayerSettings:
     cfg.update(settings.as_dict())
     return settings
 
+def _normalize_source_lists(cfg: Dict) -> None:
+    """Keep the saved source formats accepted by the playlist and guide loaders."""
+    for key, allowed in (("playlists", (str, dict)), ("epgs", (str,))):
+        entries = cfg.get(key)
+        if not isinstance(entries, (list, tuple)):
+            entries = ()
+        cfg[key] = [entry for entry in entries if isinstance(entry, allowed) and entry]
+
+
 def load_config() -> Dict:
     global _CONFIG_PATH
     try:
@@ -669,9 +678,10 @@ def load_config() -> Dict:
                 migrate_recording_format_prefs(data)
                 normalize_recording_padding(data)
                 normalize_channel_and_audio_settings(data)
+                _normalize_source_lists(data)
                 try:
                     data["announcement_level"] = max(0, min(3, int(data["announcement_level"])))
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     data["announcement_level"] = 2
                 normalize_announce_events(data)
                 resolve_internal_player_settings(data)
@@ -709,9 +719,10 @@ def _save_config_locked(cfg: Dict):
     migrate_recording_format_prefs(cfg)
     normalize_recording_padding(cfg)
     normalize_channel_and_audio_settings(cfg)
+    _normalize_source_lists(cfg)
     try:
         cfg["announcement_level"] = max(0, min(3, int(cfg.get("announcement_level", 2))))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         cfg["announcement_level"] = 2
     normalize_announce_events(cfg)
     resolve_internal_player_settings(cfg)
@@ -990,10 +1001,13 @@ def normalize_channel_and_audio_settings(cfg: Dict) -> None:
     import recording_limits
     cfg["recording_connection_limits"] = recording_limits.normalize(cfg.get("recording_connection_limits"))
     cfg["named_playback_bookmarks"] = named_bookmarks.normalize(cfg.get("named_playback_bookmarks"))
+    cfg["recordings_dir"] = _configured_recordings_dir(cfg)
     cfg["recording_library_folders"] = coerce_string_list(cfg.get("recording_library_folders"))[:19]
     cfg["prevent_sleep_while_recording"] = coerce_bool(cfg.get("prevent_sleep_while_recording"), True)
     cfg["wake_for_recordings"] = coerce_bool(cfg.get("wake_for_recordings"), False)
     cfg["auto_next_episode"] = coerce_bool(cfg.get("auto_next_episode"), False)
+    cfg["notify_reminder_guide_changes"] = coerce_bool(cfg.get("notify_reminder_guide_changes"), False)
+    cfg["notify_recording_guide_changes"] = coerce_bool(cfg.get("notify_recording_guide_changes"), False)
     cfg["favorite_collections"] = favorite_collections.normalize(cfg.get("favorite_collections"))
     cfg["saved_programme_searches"] = saved_searches.normalize(cfg.get("saved_programme_searches"))
     cfg["favorites"] = coerce_string_list(cfg.get("favorites"))
@@ -1016,7 +1030,7 @@ def _windows_videos_dir():
                         (ctypes.c_byte * 8)(0x84, 0x1C, 0xAB, 0x7C, 0x74, 0xE4, 0xDD, 0xFC))
         path_ptr = ctypes.c_void_p()
         res = ctypes.windll.shell32.SHGetKnownFolderPath(
-            ctypes.byref(folderid), 0, None, ctypes.byref(path_ptr))
+            ctypes.byref(folderid), 0x4000, None, ctypes.byref(path_ptr))
         if res == 0 and path_ptr.value:
             value = ctypes.wstring_at(path_ptr.value)
             ctypes.windll.ole32.CoTaskMemFree(path_ptr)
@@ -1025,26 +1039,35 @@ def _windows_videos_dir():
         LOG.debug("_windows_videos_dir: ignored exception", exc_info=True)
     return os.path.join(os.path.expanduser("~"), "Videos")
 
-def get_recordings_dir(cfg: Dict) -> str:
-    """Resolve the directory recordings are written to (creating it)."""
-    configured = (cfg or {}).get("recordings_dir") or ""
-    fallback = ""
-    if configured.strip():
+def _configured_recordings_dir(cfg: Dict) -> str:
+    value = (cfg or {}).get("recordings_dir")
+    return value.strip() if isinstance(value, str) and "\0" not in value else ""
+
+
+def recordings_directory_path(cfg: Dict) -> str:
+    """Return the configured or default path without opening or creating it."""
+    configured = _configured_recordings_dir(cfg)
+    if configured:
         # A stored path can carry %VARIABLES% or be relative; used literally, a
         # relative path lands in the install directory.
-        target = os.path.abspath(os.path.expandvars(os.path.expanduser(configured.strip())))
-        fallback = target
+        target = os.path.abspath(os.path.expandvars(os.path.expanduser(configured)))
     else:
         if _IS_WINDOWS:
             videos = _windows_videos_dir()
         else:
             videos = os.path.join(os.path.expanduser("~"), "Videos")
         target = os.path.join(videos, "Accessible IPTV Recordings")
+    return target
+
+
+def get_recordings_dir(cfg: Dict) -> str:
+    """Resolve the directory recordings are written to (creating it)."""
+    target = recordings_directory_path(cfg)
     try:
         os.makedirs(target, exist_ok=True)
     except Exception:
         LOG.debug("get_recordings_dir: ignored exception", exc_info=True)
-        if fallback:
+        if _configured_recordings_dir(cfg):
             # The configured folder cannot be created: record somewhere that
             # works rather than let ffmpeg fail with an opaque error.
             return get_recordings_dir({"recordings_dir": ""})

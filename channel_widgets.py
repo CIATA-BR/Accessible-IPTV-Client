@@ -284,9 +284,13 @@ class _VirtualChannelList(wx.ListCtrl):
         if index is None or not (0 <= index < self.GetItemCount()):
             return
         try:
+            selected = self.GetFirstSelected() == index
             self.RefreshItem(index)
             self.SetItemState(index, 0, wx.LIST_STATE_FOCUSED)
             self.SetItemState(index, wx.LIST_STATE_FOCUSED, wx.LIST_STATE_FOCUSED)
+            # GTK can clear selection as a side effect of cycling focus.
+            if selected and self.GetFirstSelected() == wx.NOT_FOUND:
+                self.Select(index)
         except Exception:
             LOG.debug("_VirtualChannelList.announce_item: ignored exception", exc_info=True)
 
@@ -380,6 +384,8 @@ class _VirtualWhatsOnList(wx.ListCtrl):
         if 0 <= item < len(self.dialog.filtered_programs):
             prog = self.dialog.filtered_programs[item]
             title = prog.get("title") or _("(No title)")
-            channel = prog.get("channel_name") or _("Unknown")
+            channel = prog.get("channel_label") or prog.get("channel_name") or _("Unknown")
+            if prog.get("time_label"):
+                return f"{channel} – {title} – {prog['time_label']}"
             return f"{title} - {channel}"
         return ""

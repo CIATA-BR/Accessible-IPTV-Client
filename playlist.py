@@ -946,12 +946,6 @@ PRAGMA_IMPORT = [
     "PRAGMA busy_timeout=20000;",
 ]
 
-# Programmes per import transaction: each batch commits and runs a PASSIVE WAL
-# checkpoint (wal_autocheckpoint is off for the import). Module level so tests can
-# cross a batch boundary without importing a whole guide (test_epg_database.py).
-EPG_IMPORT_BATCH = 15000
-
-
 # Bump this whenever `_detect_region_from_id`'s logic changes in a way that could
 # flip previously-computed group_tag values. `_repair_channel_regions_prefer_id`
 # persists the version it last fully scanned under into PRAGMA user_version, so a
@@ -1016,8 +1010,13 @@ def epg_database_has_programmes(db_path: str) -> bool:
 
 def epg_database_has_usable_data(db_path: str, now_utc: Optional[datetime.datetime] = None) -> bool:
     """Return True when the EPG DB has current/future joined channel data."""
+    return epg_database_usable_until(db_path, now_utc) is not None
+
+
+def epg_database_usable_until(db_path: str, now_utc: Optional[datetime.datetime] = None) -> Optional[datetime.datetime]:
+    """Return the end time of one current/future programme, as a cache bound."""
     if not db_path or not os.path.exists(db_path):
-        return False
+        return None
 
     last_err: Optional[Exception] = None
     for attempt in range(3):
@@ -1027,7 +1026,7 @@ def epg_database_has_usable_data(db_path: str, now_utc: Optional[datetime.dateti
             conn = sqlite3.connect(uri, uri=True, timeout=2.0)
             cur = conn.cursor()
             if not epg_tables_present(cur):
-                return False
+                return None
 
             if now_utc is None:
                 try:
@@ -1042,7 +1041,7 @@ def epg_database_has_usable_data(db_path: str, now_utc: Optional[datetime.dateti
             now_str = now_utc.strftime("%Y%m%d%H%M%S")
             row = cur.execute(
                 """
-                SELECT 1
+                SELECT p.end
                 FROM programmes p
                 JOIN channels c ON c.id = p.channel_id
                 WHERE p.end > ?
@@ -1050,18 +1049,20 @@ def epg_database_has_usable_data(db_path: str, now_utc: Optional[datetime.dateti
                 """,
                 (now_str,),
             ).fetchone()
-            return bool(row)
+            if row is None:
+                return None
+            return datetime.datetime.strptime(row[0], "%Y%m%d%H%M%S").replace(tzinfo=datetime.timezone.utc)
         except sqlite3.OperationalError as err:
             # A busy/locked DB during an active import is not "no usable data";
             # retry briefly before giving up so auto-import decisions are not
             # spuriously triggered by a transient lock.
             msg = str(err).lower()
             if "locked" not in msg and "busy" not in msg:
-                return False
+                return None
             last_err = err
             time.sleep(0.5 * (attempt + 1))
         except Exception:
-            return False
+            return None
         finally:
             if conn is not None:
                 try:
@@ -1070,7 +1071,7 @@ def epg_database_has_usable_data(db_path: str, now_utc: Optional[datetime.dateti
                     _logger.debug("epg_database_has_usable_data: ignored exception", exc_info=True)
     if last_err is not None:
         _logger.debug("epg_database_has_usable_data: giving up after lock retries: %s", last_err)
-    return False
+    return None
 
 # =========================
 # EPG gzip download (resumable)
@@ -1142,9 +1143,8 @@ def _http_download_gz_with_resume(url: str, max_attempts: int = 4, chunk_size: i
     def _full_gzip_probe(path: str) -> bool:
         """Stream the whole gzip to EOF to verify the end-of-stream marker.
 
-        Used when the server omitted Content-Length/Content-Range, so the byte
-        count cannot prove completeness and a truncation that leaves a valid
-        header/first block would otherwise pass the quick probe.
+        Used for resumed responses and downloads without a known total size.
+        A valid header or matching byte count cannot verify the complete file.
         """
         try:
             with gzip.open(path, 'rb') as gzf:
@@ -1235,64 +1235,64 @@ def _http_download_gz_with_resume(url: str, max_attempts: int = 4, chunk_size: i
                     break
                 if resp is None:
                     continue
-                # Server-declared size for this response, so completeness is
-                # verified by byte count rather than trusting the gzip probe
-                # alone (a truncated multi-hundred-MB download can still leave
-                # a structurally valid gzip header/first block).
-                expected_total = None
+                # Verify that a partial response belongs at the requested
+                # position before opening the local file for append.
+                expected_total = expected_end = None
                 try:
                     if use_range:
-                        crange = resp.info().get('Content-Range')
-                        total_part = crange.rsplit('/', 1)[-1].strip() if crange else ''
-                        if total_part.isdigit():
-                            expected_total = int(total_part)
-                        else:
-                            clen = resp.info().get('Content-Length')
-                            if clen is not None:
-                                expected_total = existing + int(clen)
+                        content_range = resp.info().get("Content-Range", "")
+                        match = re.fullmatch(r"bytes ([0-9]+)-([0-9]+)/([0-9]+|\*)",
+                                             content_range.strip(), re.IGNORECASE)
+                        if status != 206 or not match:
+                            os.unlink(temp_path)
+                            raise ValueError("Invalid Content-Range in gzip download")
+                        start, end = map(int, match.groups()[:2])
+                        total = match[3]
+                        expected_total = None if total == "*" else int(total)
+                        if (start != existing or end < start
+                                or (expected_total is not None and end >= expected_total)):
+                            os.unlink(temp_path)
+                            raise ValueError("Content-Range does not match the gzip download offset")
+                        expected_end = end + 1
                     else:
-                        clen = resp.info().get('Content-Length')
-                        if clen is not None:
-                            expected_total = int(clen)
-                except Exception:
-                    expected_total = None
-                with open(temp_path, mode) as out:
-                    while True:
-                        try:
-                            chunk = resp.read(chunk_size)
-                            if not chunk:
+                        length = resp.info().get("Content-Length")
+                        if length is not None and length.isascii() and length.isdecimal():
+                            expected_total = expected_end = int(length)
+                    with open(temp_path, mode) as out:
+                        while True:
+                            try:
+                                chunk = resp.read(chunk_size)
+                                if not chunk:
+                                    break
+                                out.write(chunk)
+                            except IncompleteRead as ire:
+                                # Partial read; keep what we have, retry and resume
+                                last_err = ire
                                 break
-                            out.write(chunk)
-                        except IncompleteRead as ire:
-                            # Partial read; keep what we have, retry and resume
-                            last_err = ire
-                            break
-                try:
-                    resp.close()
-                except Exception:
-                    _logger.debug("_http_download_gz_with_resume: ignored exception", exc_info=True)
+                finally:
+                    try:
+                        resp.close()
+                    except Exception:
+                        _logger.debug("_http_download_gz_with_resume: ignored exception", exc_info=True)
                 final_size = os.path.getsize(temp_path)
-                if expected_total is not None and final_size < expected_total:
-                    # Byte count proves truncation even though the gzip probe
-                    # below only reads the first 16KB; keep the partial file so
-                    # the next attempt resumes via Range instead of restarting.
-                    last_err = RuntimeError(f"incomplete gzip download: {final_size}/{expected_total} bytes")
+                if expected_end is not None and final_size > expected_end:
+                    os.unlink(temp_path)
+                    raise ValueError("Gzip response exceeds its declared byte range")
+                minimum_size = expected_total if expected_total is not None else expected_end
+                if minimum_size is not None and final_size < minimum_size:
+                    # Keep the partial bytes so a retry can resume the download.
+                    last_err = RuntimeError(f"incomplete gzip download: {final_size}/{minimum_size} bytes")
                     time.sleep(0.5 * attempts)
                     continue
-                # Verify gzip integrity. When the server declared a size we can
-                # trust the byte count and only need a quick header probe; when
-                # it did not (chunked encoding), stream the whole file to EOF so
-                # a truncated download cannot masquerade as a valid stream.
-                if expected_total is None:
-                    ok = _full_gzip_probe(temp_path)
-                else:
-                    ok = _quick_gzip_probe(temp_path)
-                if ok:
+                # A resumed file combines two responses. Matching lengths
+                # do not prove the server supplied one consistent gzip member.
+                verify = _full_gzip_probe if use_range or expected_total is None else _quick_gzip_probe
+                if verify(temp_path):
                     stream = _TempGzipStream(temp_path, lock)
                     success = True
                     return stream
-                # Not complete (or corrupt); brief backoff and retry with Range
-                last_err = last_err or RuntimeError('gzip verify failed; resuming download')
+                os.unlink(temp_path)
+                last_err = RuntimeError("Gzip verification failed; retrying from the beginning")
                 time.sleep(0.5 * attempts)
                 continue
             except Exception as e:
@@ -1318,6 +1318,7 @@ class EPGDatabase:
         self.db_path = db_path
         self.readonly = readonly
         self.for_threading = for_threading
+        self._cross_date_index = True
         self._open()
 
     def _open(self):
@@ -1371,6 +1372,9 @@ class EPGDatabase:
             # plainly so the UI can offer a one-click repair instead of an
             # opaque sqlite error.
             self._missing_columns = self._check_schema()
+            self._cross_date_index = self.conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_programmes_cross_date'"
+            ).fetchone() is not None
 
     def _check_schema(self) -> List[str]:
         """Columns this build's queries require but the database lacks."""
@@ -1445,6 +1449,8 @@ class EPGDatabase:
         c.execute("CREATE INDEX IF NOT EXISTS idx_programmes_channel_start_end ON programmes (channel_id, start, end)")
         # Covering index for "what's on now": range-scan start, filter end, no row lookups.
         c.execute("CREATE INDEX IF NOT EXISTS idx_programmes_start_cover ON programmes (start, end, channel_id, title)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_programmes_cross_date ON programmes(end, start, channel_id, title) "
+                  "WHERE substr(start,1,8) <> substr(end,1,8)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_channels_norm ON channels (norm_name)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_channels_group ON channels (group_tag)")
         self.conn.commit()
@@ -2208,43 +2214,25 @@ class EPGDatabase:
         if not channel_id:
             return None
         
-        c = self.conn.cursor()
-        now = self._utcnow()
-        now_str = now.strftime("%Y%m%d%H%M%S")
-        now_int = int(now_str)
-
-        rows = c.execute(
-            "SELECT title, start, end, description FROM programmes WHERE channel_id = ? AND end > ? ORDER BY start ASC LIMIT 6",
-            (channel_id, now_str)
-        ).fetchall()
-
-        current_shows = []
-        next_shows = []
-        
-        for title, start, end, description in rows:
-            st_i = int(start)
-            en_i = int(end)
-            payload = {
-                'channel_id': channel_id,
-                'title': title,
-                'description': description or "",
-                'start': datetime.datetime.strptime(start, "%Y%m%d%H%M%S").replace(tzinfo=datetime.timezone.utc),
-                'end': datetime.datetime.strptime(end, "%Y%m%d%H%M%S").replace(tzinfo=datetime.timezone.utc)
-            }
-            
-            if st_i <= now_int < en_i:
-                current_shows.append(payload)
-            elif st_i > now_int:
-                next_shows.append(payload)
-
-        now_show = current_shows[0] if current_shows else None
-        next_show = next_shows[0] if next_shows else None
-        
-        # If we have nothing, return None to indicate no data
-        if not now_show and not next_show:
-            return None
-            
-        return now_show, next_show
+        stamp = self._utcnow().strftime("%Y%m%d%H%M%S")
+        rows = self.conn.execute("""
+            SELECT 0, title, start, end, description FROM (
+              SELECT title,start,end,description FROM programmes WHERE channel_id=? AND start<=? AND end>?
+              ORDER BY start DESC,end DESC,id DESC LIMIT 1)
+            UNION ALL
+            SELECT 1, title, start, end, description FROM (
+              SELECT title,start,end,description FROM programmes WHERE channel_id=? AND start>?
+              ORDER BY start,end,id LIMIT 1)
+        """, (channel_id, stamp, stamp, channel_id, stamp))
+        values = [None, None]
+        for index, title, start, end, description in rows:
+            try:
+                a, b = (datetime.datetime.strptime(t, "%Y%m%d%H%M%S").replace(tzinfo=datetime.timezone.utc)
+                        for t in (start, end))
+            except (ValueError, TypeError):
+                continue
+            values[index] = dict(channel_id=channel_id, title=title, description=description or "", start=a, end=b)
+        return tuple(values) if any(values) else None
 
     def get_now_next(self, channel: Dict[str, str]) -> Optional[tuple]:
         """Legacy wrapper: resolves best ID then fetches schedule."""
@@ -2271,7 +2259,7 @@ class EPGDatabase:
         # Typed text is literal: "%" and "_" are LIKE wildcards otherwise
         # ("a_c" found "MEGA Cosmos", "100%" every "1005 PM" sports event).
         q = "%" + _like_escape(normalized_query) + "%"
-        title_q = "%" + _like_escape(raw_query.lower()) + "%"
+        title_q = "%" + _like_escape(raw_query.casefold()) + "%"
         c = self.conn.cursor()
         now = self._utcnow().strftime("%Y%m%d%H%M%S")
         rows = []
@@ -2304,6 +2292,7 @@ class EPGDatabase:
             )
 
         if include_title_search and len(rows) < limit:
+            self.conn.create_function("iptv_casefold", 1, lambda title: (title or "").casefold(), deterministic=True)
             try:
                 horizon = (
                     self._utcnow() + datetime.timedelta(hours=max(1, int(title_hours or 48)))
@@ -2316,7 +2305,7 @@ class EPGDatabase:
                     SELECT p.channel_id, p.title, p.start, p.end, c.display_name
                     FROM programmes p
                     JOIN channels c ON c.id = p.channel_id
-                    WHERE LOWER(p.title) LIKE ? ESCAPE '\\'
+                    WHERE iptv_casefold(p.title) LIKE ? ESCAPE '\\'
                       AND p.end >= ?
                       AND p.start <= ?
                     ORDER BY p.start ASC
@@ -2356,43 +2345,115 @@ class EPGDatabase:
                     break
         return final
 
+    def _airing_window(self, now, horizon):
+        """Normal slots use the existing covering index; only cross-date slots can outlive the floor."""
+        stamp = now.strftime("%Y%m%d%H%M%S")
+        floor = (now - datetime.timedelta(days=1)).strftime("%Y%m%d%H%M%S")
+        if self._cross_date_index:
+            earlier = """SELECT id, channel_id, title, start, end FROM programmes INDEXED BY idx_programmes_cross_date
+                         WHERE substr(start,1,8) <> substr(end,1,8) AND end > ? AND start < ?"""
+        else:
+            # Pre-upgrade, read-only guide. Seek within each channel using its existing index
+            # until a normal writer creates the cross-date index at its next import.
+            earlier = """SELECT p.id, p.channel_id, p.title, p.start, p.end FROM channels c
+                         JOIN programmes p ON p.id=(SELECT q.id FROM programmes q
+                           WHERE q.channel_id=c.id AND q.end>? AND q.start<?
+                           ORDER BY q.start DESC, q.end DESC, q.id DESC LIMIT 1)"""
+        return self.conn.execute("""
+            SELECT id, channel_id, title, start, end FROM programmes
+              WHERE start >= ? AND start <= ? AND end > ?
+            UNION ALL
+            """ + earlier + """
+            ORDER BY 4 ASC, 5 ASC, 1 ASC
+        """, (floor, horizon.strftime("%Y%m%d%H%M%S"), stamp, stamp, floor))
+
     def get_all_now_playing(self) -> List[Dict[str, str]]:
         """Get all currently airing programs across all channels.
         
         Returns a list of dicts with: title, channel_name, channel_id, start, end
         Sorted alphabetically by title.
         """
-        c = self.conn.cursor()
         now = self._utcnow()
-        now_str = now.strftime("%Y%m%d%H%M%S")
-        # A programme airing *now* cannot have started more than ~a day ago; this floor lets
-        # SQLite range-scan idx_programmes_start_cover instead of scanning all past programmes.
-        floor_str = (now - datetime.timedelta(hours=24)).strftime("%Y%m%d%H%M%S")
+        current = {row[1]: row for row in self._airing_window(now, now)}
+        rows = [(current[cid][2], current[cid][3], current[cid][4], name, cid)
+                for cid, name in self.conn.execute("SELECT id, display_name FROM channels") if cid in current]
+        return self._programme_rows(sorted(rows, key=lambda row: ((row[0] or '').casefold(), row[4])))
 
-        # Get all programs where start <= now < end
-        rows = c.execute("""
-            SELECT p.title, p.start, p.end, c.display_name, c.id
-            FROM programmes p
-            JOIN channels c ON c.id = p.channel_id
-            WHERE p.start >= ? AND p.start <= ? AND p.end > ?
-            ORDER BY p.title COLLATE NOCASE ASC
-        """, (floor_str, now_str, now_str)).fetchall()
-        
-        result = []
-        seen = set()  # Avoid duplicates (same title on same channel)
-        for title, start, end, channel_name, channel_id in rows:
-            key = (title.lower(), channel_name.lower() if channel_name else "")
+    @staticmethod
+    def _programme_rows(rows):
+        result, seen, names = [], set(), {}
+        for title, start, end, name, cid in rows:
+            key = (cid, start, end, title)
             if key in seen:
                 continue
             seen.add(key)
-            result.append({
-                "title": title,
-                "channel_name": channel_name or "Unknown",
-                "channel_id": channel_id,
-                "start": start,
-                "end": end
-            })
+            names.setdefault((name or "").casefold(), set()).add(cid)
+            result.append(dict(title=title, start=start, end=end, channel_name=name or "", channel_id=cid))
+        for row in result:
+            if len(names[row["channel_name"].casefold()]) > 1:
+                row["channel_label"] = "{} ({})".format(row["channel_name"], row["channel_id"])
         return result
+
+    def programmes_at(self, when, channels=None, source_names=None):
+        """One airing per EPG channel at the given UTC instant, including long broadcasts."""
+        from channel_identity import guide_indexes, match_guide_channel
+        stamp = when.astimezone(datetime.timezone.utc).strftime("%Y%m%d%H%M%S")
+        # Include channels with no airing in the match index as well. Otherwise
+        # a favourite with a guide of its own can pick a namesake's programme.
+        rows = self.conn.execute("""
+            SELECT p.title, p.start, p.end, c.display_name, c.id FROM channels c
+            LEFT JOIN programmes p ON p.rowid = (
+              SELECT q.rowid FROM programmes q WHERE q.channel_id=c.id AND q.start<=? AND q.end>?
+              ORDER BY q.start DESC, q.end DESC LIMIT 1)
+            ORDER BY c.display_name COLLATE NOCASE, c.id
+        """, (stamp, stamp))
+        if channels is None:
+            return self._programme_rows(row for row in rows if row[1])
+        guides, airing = {}, []
+        for row in rows:
+            title, start, end, name, cid = row
+            guides[cid] = {"id": cid, "display_name": name}
+            if start:
+                airing.append(row)
+        indexes = guide_indexes(guides)
+        by_id = {row["channel_id"]: row for row in self._programme_rows(airing)}
+        result = []
+        names = {}
+        for channel in channels:
+            match = match_guide_channel(channel, indexes)
+            if match and match["id"] in by_id:
+                row = dict(by_id[match["id"]], playlist_channel=channel)
+                name = channel.get("name") or row["channel_name"]
+                row["channel_label"] = name
+                names[name.casefold()] = names.get(name.casefold(), 0) + 1
+                result.append(row)
+        variants = {}
+        for row in result:
+            if names[row["channel_label"].casefold()] > 1:
+                row["channel_label"] += " ({})".format(row["channel_id"])
+            variants.setdefault(row['channel_label'].casefold(), []).append(row)
+        for group in variants.values():
+            if len(group) < 2:
+                continue
+            for number, row in enumerate(group, 1):
+                channel = row['playlist_channel']
+                source = channel.get('provider-id') or channel.get('playlist-id')
+                alias = (source_names or {}).get(source, '')
+                ordinal = _("Source {number}").format(number=number)
+                row['channel_label'] += " — " + (alias + ", " if alias else "") + ordinal
+        return result
+
+    def programme_metadata_fields(self):
+        columns = {r[1] for r in self.conn.execute("PRAGMA table_info(programmes)")}
+        return ", ".join(key if key in columns else "''" for key in ('subtitle', 'episode', 'description'))
+
+    def programme_details(self, row):
+        match = self.conn.execute(
+            "SELECT " + self.programme_metadata_fields() + " FROM programmes WHERE channel_id=? AND start=? AND end=? AND title=?",
+            (row['channel_id'], row['start'], row['end'], row['title'])).fetchone()
+        if match is None:
+            raise ValueError(_("The programme guide changed. Refresh the list and try again."))
+        return dict(zip(('subtitle', 'episode', 'description'), match))
 
     def get_recent_programmes(self, channel: Dict[str, str], hours: int = 48, limit: int = 60) -> List[Dict[str, str]]:
         # One best-matching EPG channel, exactly like the "what's on" view uses.
@@ -2487,36 +2548,20 @@ class EPGDatabase:
         return results
 
     def get_all_now_next(self) -> Dict[str, Dict[str, object]]:
-        """On-air and next programme for every EPG channel in one indexed pass.
+        """On-air and next programme for each guide channel.
 
         Returns ``{channel_id: {"display_name": str, "now": row, "next": row}}``
         where each row is ``{title, start, end, description}`` in UTC
         "YYYYMMDDHHMMSS" strings (description may be empty); either entry may
         be missing. Keyed by channel id so callers can match playlist channels
         through tvg-id first and fall back to names. Feeds the channel-row
-        labels and the on-air description field, so it must stay a single
-        covering-index range scan (no per-channel queries); the description
-        rides along as an extra column and costs no extra lookups.
+        labels and the on-air description field. Read both time ranges in one
+        statement and fetch only the descriptions of the current programmes.
         """
         c = self.conn.cursor()
         now = self._utcnow()
         now_str = now.strftime("%Y%m%d%H%M%S")
-        # A programme airing now cannot have started more than ~a day ago; this
-        # floor lets SQLite range-scan idx_programmes_start_cover. The horizon
-        # bounds the "next" side of the scan.
-        floor_str = (now - datetime.timedelta(hours=24)).strftime("%Y%m%d%H%M%S")
-        horizon_str = (now + datetime.timedelta(hours=6)).strftime("%Y%m%d%H%M%S")
-        # Only the covering index's columns here: fetching the description
-        # with every row forced a table lookup for all ~200,000 rows in the
-        # window, once a minute, to keep one "now" row per channel. The
-        # descriptions of the on-air rows are fetched afterwards by id.
-        rows = c.execute("""
-            SELECT id, channel_id, title, start, end
-            FROM programmes
-            WHERE start >= ? AND start <= ? AND end > ?
-            ORDER BY start ASC
-        """, (floor_str, horizon_str, now_str)).fetchall()
-
+        rows = self._airing_window(now, now + datetime.timedelta(hours=6))
         now_rows: Dict[str, tuple] = {}
         next_rows: Dict[str, tuple] = {}
         for row in rows:
@@ -2524,7 +2569,7 @@ class EPGDatabase:
             if start <= now_str:
                 # Airing now; on overlapping entries prefer the most recent start.
                 current = now_rows.get(channel_id)
-                if current is None or start > current[3]:
+                if current is None or start >= current[3]:
                     now_rows[channel_id] = row
             elif channel_id not in next_rows:
                 # Rows arrive ordered by start, so the first future one wins.
@@ -2580,8 +2625,8 @@ class EPGDatabase:
         """Import every guide and return how many of them came in.
 
         A source that cannot be reached is logged and skipped, so the import
-        itself never fails: the count is what tells the caller whether the
-        guide is up to date or nothing could be loaded at all.
+        continues with the rest. The count distinguishes complete, partial
+        and failed runs without posting one modal warning per bad source.
         """
         trace_mem = DEBUG or os.getenv("EPG_TRACE_MEM", "0").strip().lower() in {"1", "true", "yes"}
         if trace_mem and tracemalloc.is_tracing():
@@ -2600,6 +2645,11 @@ class EPGDatabase:
         def _open_stream(src):
             _logger.debug("Opening stream: %s", src)
             if src.startswith(("http://", "https://")):
+                explicit_gzip = src.lower().endswith(".gz")
+                if explicit_gzip and os.getenv("EPG_GZ_DOWNLOAD", "1").strip().lower() not in {"0", "false"}:
+                    # The resumable downloader is the only request needed for
+                    # an explicit gzip file.
+                    return _http_download_gz_with_resume(src)
                 last_err = None
                 for attempt in range(3):
                     try:
@@ -2633,16 +2683,8 @@ class EPGDatabase:
                                 _logger.debug("EPGDatabase.import_epg_xml._open_stream: ignored exception", exc_info=True)
                             time.sleep(2 + attempt)
                             continue
-                        is_gz = resp.info().get('Content-Encoding') == 'gzip' or src.lower().endswith('.gz') or 'application/gzip' in ctype
-
-                        # For .gz sources, prefer robust path: download to temp with resume then parse.
-                        use_robust_gz = src.lower().endswith('.gz') and os.getenv('EPG_GZ_DOWNLOAD', '1').strip() not in {'0', 'false', 'False'}
-                        if is_gz and use_robust_gz:
-                            try:
-                                resp.close()
-                            except Exception:
-                                _logger.debug("EPGDatabase.import_epg_xml._open_stream: ignored exception", exc_info=True)
-                            return _http_download_gz_with_resume(src)
+                        is_gz = (resp.info().get('Content-Encoding') == 'gzip'
+                                 or explicit_gzip or 'application/gzip' in ctype)
                         if is_gz:
                             gz = gzip.GzipFile(fileobj=resp)
                             # gzip.GzipFile(fileobj=...) does NOT close the underlying HTTP
@@ -2691,7 +2733,7 @@ class EPGDatabase:
             source_ok = False
             source_key = hashlib.sha1(src.encode("utf-8", "surrogatepass")).hexdigest()
             while attempts_left > 0:
-                chan_count, prog_count, inserted_since_commit, sample_ok = 0, 0, 0, 0
+                chan_count, prog_count, sample_ok = 0, 0, 0
                 seen_channel_ids.clear()
                 source_channels.clear()
                 stream = None
@@ -2750,14 +2792,15 @@ class EPGDatabase:
                         parser.feed(chunk)
                         for event, elem in parser.read_events():
                             if event == 'start':
+                                if not elem_stack and elem.tag.rsplit('}', 1)[-1] != 'tv':
+                                    raise ValueError("The EPG source is not an XMLTV document.")
                                 elem_stack.append(elem)
                                 continue
-                            # event == 'end'
-                            try:
-                                elem_stack.pop()
-                            except IndexError:
-                                elem_stack = []
-                            parent = elem_stack[-1] if elem_stack else None
+                            elem_stack.pop()
+                            # Only direct children of <tv> are XMLTV records.
+                            # Keep their descendants until the record is read.
+                            if len(elem_stack) != 1:
+                                continue
                             tag = elem.tag.rsplit('}', 1)[-1]
                             if tag == 'channel':
                                 ch_id = elem.get("id", "")
@@ -2807,46 +2850,35 @@ class EPGDatabase:
                                 if not en_utc and st_utc:
                                     en_utc = _calc_end_from_length_or_duration(st_utc, elem)
 
-                                internal_id = source_channels.get(ch_id, ch_id)
-                                if ch_id not in source_channels and self.conn.execute(
+                                # Check the normalized times before an upsert
+                                # can delete an existing overlapping slot.
+                                internal_id = (source_channels.get(ch_id, ch_id)
+                                               if st_utc and en_utc and st_utc < en_utc else None)
+                                if internal_id and ch_id not in source_channels and self.conn.execute(
                                     "SELECT 1 FROM channel_sources WHERE channel_id = ? AND source_key != ? LIMIT 1",
                                     (ch_id, source_key),
                                 ).fetchone():
                                     # A broken feed without a channel declaration
                                     # must not overwrite another source's guide.
                                     internal_id = None
-                                if st_utc and en_utc and internal_id:
+                                if internal_id:
                                     if DEBUG and sample_ok < 8:
                                         _logger.debug("EPG SAMPLE OK src=%s ...", src); sample_ok += 1
                                     self.insert_programme(internal_id, title_txt, st_utc, en_utc, desc_txt,
                                                           episode=ep_txt, subtitle=sub_txt)
                                     prog_count += 1
-                                    inserted_since_commit += 1
-                                    if inserted_since_commit >= EPG_IMPORT_BATCH:
-                                        self.commit()
-                                        # wal_autocheckpoint is off for the import, so without
-                                        # this the whole guide piled up in the WAL until the
-                                        # final TRUNCATE: a 618 MB feed peaked above 1.8 GB of
-                                        # WAL next to a 600 MB database. PASSIVE never waits on
-                                        # readers; checkpointed frames are reused by later
-                                        # batches, so the WAL stays near one batch in size.
-                                        try:
-                                            self.conn.execute("PRAGMA wal_checkpoint(PASSIVE);").fetchall()
-                                        except Exception:
-                                            _logger.debug("EPGDatabase.import_epg_xml: ignored exception", exc_info=True)
-                                        _logger.debug("EPG COMMIT src=%s progs+%d total=%d mem=%sMB", src, EPG_IMPORT_BATCH, prog_count, _mem_mb())
-                                        inserted_since_commit = 0
-                            # Clear processed nodes and detach them from their parent so
-                            # completed <programme>/<channel> elements don't accumulate.
-                            if tag in {'channel', 'programme'}:
-                                try:
-                                    elem.clear()
-                                    if parent is not None:
-                                        parent.remove(elem)
-                                except Exception:
-                                    _logger.debug("EPGDatabase.import_epg_xml: ignored exception", exc_info=True)
+                            # Discard completed records and any top-level
+                            # extension elements to keep the stream bounded.
+                            elem_stack[0].remove(elem)
 
-                    parser.close() # Finalize
+                    # EOF also validates the gzip footer. Keep all writes in
+                    # this transaction until both the stream and XML are valid.
+                    parser.close()
+                    if not chan_count:
+                        # This source cannot count as loaded. Its programme
+                        # rows may already refer to existing channels.
+                        self.conn.rollback()
+                        break
                     self.commit()
                     try:
                         self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchall()
@@ -2913,7 +2945,6 @@ class EPGDatabase:
                         continue
                     # Non-transient or out of retries: log and move on
                     _logger.exception("EPG ERROR src=%s : %s", src, e)
-                    _log_wx_error(f"Failed to import EPG source {src}: {e}")
                     break
                 finally:
                     # Ensure no lingering transaction if an error occurred before commit
@@ -2934,10 +2965,10 @@ class EPGDatabase:
 
             # An empty guide from a briefly broken feed is no reason to forget
             # every channel it normally carries.
-            if source_ok and chan_count:
+            if source_ok:
                 imported_sources.append((source_key, set(seen_channel_ids)))
-            grand_chan += chan_count
-            grand_prog += prog_count
+                grand_chan += chan_count
+                grand_prog += prog_count
             if progress_callback:
                 try: progress_callback(idx + 1, total)
                 except Exception:
@@ -2966,11 +2997,12 @@ class EPGDatabase:
             except Exception as e:
                 _logger.debug("EPG unseen-channel cleanup skipped: %s", e)
 
-        try:
-            self.prune_old_programmes(days=14)
-            self.commit()
-        except Exception as e:
-            _logger.debug("EPG maintenance skipped due to lock or error: %s", e)
+        if imported_sources:
+            try:
+                self.prune_old_programmes(days=14)
+                self.commit()
+            except Exception as e:
+                _logger.debug("EPG maintenance skipped due to lock or error: %s", e)
         if trace_mem:
             _current, peak = tracemalloc.get_traced_memory()
             tracemalloc.stop()

@@ -30,7 +30,6 @@ _CATCHUP_RETRY_BASE_DELAY_SECONDS = 2.0
 # share of the programme length. Stats rounding and streams that end a
 # second early are normal; anything shorter means the provider closed the
 # connection mid-file and the download is retried rather than celebrated.
-_CATCHUP_SHORT_COMPLETION_RATIO = 0.95
 _CATCHUP_RETRYABLE_RE = re.compile(
 r"403\b|429\b|50[0-9]\b|connection (?:reset|refused|closed)|timed? ?out|"
 r"temporarily unavailable|no route to host|server returned", re.IGNORECASE)
@@ -182,6 +181,23 @@ def _catchup_token_value(kind: str, start_dt, end_dt, now, wall_start=None, wall
     return ""
 
 
+def _shift_catchup_window(start, end, hours, *, timezone=None):
+    """Apply an offset to both endpoints or keep the entire original window."""
+    if not hours:
+        return start, end
+    try:
+        shift = datetime.timedelta(hours=float(hours))
+        first, last = start - shift, end - shift
+        if timezone is not None:
+            # Even a representable UTC date can overflow on the provider clock.
+            _catchup_wall_clock(first, timezone)
+            _catchup_wall_clock(last, timezone)
+        return first, last
+    except (TypeError, ValueError, OverflowError):
+        LOG.debug("Ignoring invalid catch-up time offset")
+        return start, end
+
+
 def _expand_catchup_template(source: str, start_dt, end_dt, offset_hours: float = 0.0,
                              tz_name: str = ""):
     """Fill an EPG-template ``catchup-source`` in, or return None if it is not one.
@@ -204,13 +220,7 @@ def _expand_catchup_template(source: str, start_dt, end_dt, offset_hours: float 
     if not matched:
         return None
 
-    if offset_hours:
-        try:
-            shift = datetime.timedelta(hours=float(offset_hours))
-        except (TypeError, ValueError):
-            shift = datetime.timedelta(0)
-        start_dt = start_dt - shift
-        end_dt = end_dt - shift
+    start_dt, end_dt = _shift_catchup_window(start_dt, end_dt, offset_hours, timezone=tz_name or "")
     wall_start = _catchup_wall_clock(start_dt, tz_name)
     wall_end = _catchup_wall_clock(end_dt, tz_name)
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -224,6 +234,13 @@ def _expand_catchup_template(source: str, start_dt, end_dt, offset_hours: float 
     return expanded
 
 
+def _archive_window_days(value) -> Optional[int]:
+    try:
+        return int(float(str(value).strip()))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _positive_timeshift_days(channel: Dict[str, str]) -> Optional[int]:
     """Return a positive M3U ``timeshift`` window, expressed in days.
 
@@ -232,12 +249,8 @@ def _positive_timeshift_days(channel: Dict[str, str]) -> Optional[int]:
     available, but not how its URL is built, so URL inference stays
     provider-specific below.
     """
-    value = channel.get("timeshift")
-    try:
-        days = int(float(str(value).strip()))
-    except (TypeError, ValueError):
-        return None
-    return days if days > 0 else None
+    days = _archive_window_days(channel.get("timeshift"))
+    return days if days is not None and days > 0 else None
 
 
 def _implicit_catchup_source(channel: Dict[str, str]) -> str:
@@ -279,6 +292,8 @@ def _catchup_wall_clock(dt: datetime.datetime, tz_name: str = "") -> datetime.da
         try:
             from zoneinfo import ZoneInfo
             return dt.astimezone(ZoneInfo(name))
+        except OverflowError:
+            raise
         except Exception:
             LOG.debug("_catchup_wall_clock: unknown catch-up timezone %r", name, exc_info=True)
     return utc_to_local(dt)
@@ -308,13 +323,10 @@ def _xtream_timeshift_url(channel: Dict[str, str], start_dt: datetime.datetime,
         return ""
     user, password, stream_id = m.groups()
     duration = max(1, int((end_dt - start_dt).total_seconds() // 60))
-    start = _catchup_wall_clock(start_dt, channel.get("catchup-timezone", ""))
-    try:
-        offset = channel.get("catchup-offset")
-        if offset:
-            start -= datetime.timedelta(hours=float(offset))
-    except (TypeError, ValueError):
-        LOG.debug("_xtream_timeshift_url: ignored catch-up offset", exc_info=True)
+    timezone = channel.get("catchup-timezone", "")
+    start = _catchup_wall_clock(start_dt, timezone)
+    end = _catchup_wall_clock(end_dt, timezone)
+    start, _end = _shift_catchup_window(start, end, channel.get("catchup-offset"))
     token = start.strftime("%Y-%m-%d:%H-%M")
     url = (f"{parsed.scheme}://{parsed.netloc}/timeshift/{user}/{password}/"
            f"{duration}/{token}/{stream_id}.ts")

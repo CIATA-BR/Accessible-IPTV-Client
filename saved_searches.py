@@ -13,6 +13,7 @@ import time
 import uuid
 
 import channel_identity
+import favorite_collections
 import programme_reminders
 from i18n import gettext as _
 
@@ -82,7 +83,11 @@ def scan(path, rules, channels, *, canceled=lambda: False, now=None, budget=20):
                   for key, name in db.execute("SELECT id, display_name FROM channels")}
         checkpoint()
         indexes = channel_identity.guide_indexes(guides)
+        enabled = [rule for rule in normalize(rules) if rule["enabled"]]
+        requested = {key for rule in enabled for key in rule["channels"]}
+        by_source = {}
         mapped = {}
+        variants = {}
         for i, channel in enumerate(channels):
             if i % 256 == 0:
                 checkpoint()
@@ -90,32 +95,53 @@ def scan(path, rules, channels, *, canceled=lambda: False, now=None, budget=20):
                 continue
             entry = channel_identity.match_guide_channel(channel, indexes)
             if entry:
-                key = programme_reminders.channel_key(channel)
-                if key:
-                    mapped.setdefault(entry["id"], {})[key] = programme_reminders.safe_title(channel.get("name"))
+                stable = programme_reminders.station_key(channel)
+                legacy = programme_reminders.channel_key(channel) if channel.get("provider-type") == "stalker" else stable
+                names = mapped.setdefault(entry["id"], {})
+                name = programme_reminders.safe_title(channel.get("name"))
+                for key in ({stable, legacy} if legacy in requested else {stable}) - {""}:
+                    names[key] = name
+                    if key in requested:
+                        by_source.setdefault(key, set()).add(entry["id"])
+                if requested and stable and programme_reminders.playable(channel):
+                    selector = favorite_collections.variant_entry(channel, stable)
+                    key = selector["key"]
+                    if key in requested:
+                        names[key] = name
+                        variants[key] = selector
+                        by_source.setdefault(key, set()).add(entry["id"])
         stamp = lambda x: dt.datetime.fromtimestamp(x, dt.timezone.utc).strftime("%Y%m%d%H%M%S")
         db.create_function("search_fold", 1, lambda x: str(x or "").casefold(), deterministic=True)
         output = []
         columns = {row[1] for row in db.execute("PRAGMA table_info(programmes)")}
-        for rule in normalize(rules):
+        for rule in enabled:
             checkpoint()
-            if not rule["enabled"]:
-                continue
             where = "instr(search_fold(title), ?) > 0"
             args = [stamp(now), stamp(now + 14 * 86400), rule["query"].casefold()]
             if rule["description"] and "description" in columns:
                 where += " OR instr(search_fold(description), ?) > 0"
                 args.append(rule["query"].casefold())
             desc = "description" if "description" in columns else "''"
-            query = ("SELECT channel_id, title, start, end, " + desc + " FROM programmes "
-                     "WHERE start >= ? AND start <= ? AND (" + where + ") ORDER BY start, channel_id, title")
             matches, identities, truncated = [], set(), False
             scope = set(rule["channels"])
+            restriction = ""
+            if scope:
+                ids = sorted({cid for key in scope for cid in by_source.get(key, ())})
+                if not ids:
+                    output.append({"rule": rule["id"], "query": rule["query"], "matches": [], "truncated": False})
+                    continue
+                # Bound one JSON parameter, including on SQLite builds with the 999-variable limit.
+                restriction = "channel_id IN (SELECT value FROM json_each(?)) AND "
+                args.insert(0, json.dumps(ids))
+            query = ("SELECT channel_id, title, start, end, " + desc + " FROM programmes WHERE " + restriction
+                     + "start >= ? AND start <= ? AND (" + where + ") ORDER BY start, channel_id, title")
             for cid, title, start, end, description in db.execute(query, args):
                 checkpoint()
                 eligible = mapped.get(str(cid), {})
                 if scope:
                     eligible = {key: name for key, name in eligible.items() if key in scope}
+                elif variants:
+                    eligible = {key: name for key, name in eligible.items() if key not in variants}
                 if not eligible:
                     continue
                 try:
@@ -134,10 +160,13 @@ def scan(path, rules, channels, *, canceled=lambda: False, now=None, budget=20):
                     truncated = True
                     break
                 identities.add(identity)
-                matches.append({"id": identity, "rule": rule["id"], "channel_keys": list(eligible),
-                                "channel": next(iter(eligible.values())), "channel_id": str(cid),
-                                "title": programme_reminders.safe_title(title), "start": start, "end": end,
-                                "end_ts": end_ts, "description": str(description or "")[:16000]})
+                match = {"id": identity, "rule": rule["id"], "channel_keys": list(eligible),
+                         "channel": next(iter(eligible.values())), "channel_id": str(cid),
+                         "title": programme_reminders.safe_title(title), "start": start, "end": end,
+                         "end_ts": end_ts, "description": str(description or "")[:16000]}
+                if scope and variants:
+                    match["channel_entries"] = [variants.get(key) or {"key": key} for key in eligible]
+                matches.append(match)
             output.append({"rule": rule["id"], "query": rule["query"], "matches": matches, "truncated": truncated})
         return output
     except sqlite3.OperationalError:
@@ -192,7 +221,7 @@ def read_seen(path):
         return {}
 
 
-def commit_seen(path, old, results, *, now=None):
+def commit_seen(path, old, results, *, now=None, canceled=lambda: False):
     """Return new count only after durable persistence; failure cannot erase state."""
     seen = normalize_seen(copy.deepcopy(old), now=now)
     matches = {m["id"]: m["end_ts"] for result in results for m in result["matches"]}
@@ -211,6 +240,8 @@ def commit_seen(path, old, results, *, now=None):
             json.dump(seen, handle)
             handle.flush()
             os.fsync(handle.fileno())
+        if canceled():
+            raise ScanCanceled()
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
