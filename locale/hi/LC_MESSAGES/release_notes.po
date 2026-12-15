@@ -12,23 +12,15 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 "X-Generator: tools/i18n_tools.py\n"
 
-#: CHANGELOG.md:12
-msgid "Add accessible playback and recording tools with safer state recovery (#34)"
-msgstr "अधिक सुरक्षित स्थिति पुनर्प्राप्ति के साथ नए सुलभ प्लेबैक और रिकॉर्डिंग टूल (#34)"
-
-#: CHANGELOG.md:28
-msgid "Build the .deb in local WSL"
-msgstr ".deb को स्थानीय WSL में बनाएँ"
-
-#: CHANGELOG.md:24
-msgid "Drain a rejected upload before answering 404"
-msgstr "404 उत्तर देने से पहले अस्वीकृत अपलोड को पूरा पढ़ें"
-
-#: CHANGELOG.md:18
-msgid "Improve DVR reliability and add accessible recording and playback tools (#33)"
-msgstr "DVR विश्वसनीयता में सुधार और सुलभ रिकॉर्डिंग व प्लेबैक टूल जोड़े गए (#33)"
-
 #: CHANGELOG.md:8
-msgid "Retry transient Forgejo upload failures"
-msgstr "Forgejo अपलोड की अस्थायी विफलताओं का पुनः प्रयास"
+msgid "Fix recording, playback, playlist and VOD regressions (#56)"
+msgstr "रिकॉर्डिंग, प्लेबैक, प्लेलिस्ट और VOD रिग्रेशन ठीक करें (#56)"
+
+#: CHANGELOG.md:14
+msgid "Fix recording, playback, playlist and accessibility regressions (#55)"
+msgstr "रिकॉर्डिंग, प्लेबैक, प्लेलिस्ट और एक्सेसिबिलिटी रिग्रेशन ठीक करें (#55)"
+
+#: CHANGELOG.md:20
+msgid "Protect recordings during shutdown and verify archive download output (#54)"
+msgstr "शटडाउन के दौरान रिकॉर्डिंग की सुरक्षा और आर्काइव डाउनलोड आउटपुट फ़ाइल का सत्यापन (#54)"
 

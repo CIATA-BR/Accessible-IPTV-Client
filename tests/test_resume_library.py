@@ -112,6 +112,45 @@ def test_movie_resolves_fresh_url_from_the_correct_account_only():
     assert resume.resolve_current(resume.item_key(a), record(a), [], {'account-B': Client()}) is None
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+def test_stalker_provider_does_not_break_xtream_resume(legacy):
+    from providers import StalkerPortalClient, StalkerPortalConfig
+
+    client = Client()
+    current, = vod.xtream_movie_items(client, "account-A")
+    portal = StalkerPortalClient(StalkerPortalConfig(base_url="https://local.invalid", mac="", provider_id="portal"))
+    if legacy:
+        key = resume.legacy_key(current)
+        history = resume.checkpoint({}, key, 90000, 600000, now=10)
+    else:
+        key = resume.item_key(current)
+        history = record(current)
+    assert resume.resolve_current(key, history, [], {"portal": portal, "account-A": client}) == current
+    assert resume.resolve_current(key, history, [], {"account-A": portal}) is None
+
+
+@pytest.mark.parametrize("bad_account_first", [True, False])
+def test_legacy_xtream_resume_can_match_when_another_account_is_offline(bad_account_first):
+    from providers import ProviderError
+
+    class OfflineClient(Client):
+        def get_vod_streams(self):
+            raise ProviderError("unavailable")
+
+    available = Client()
+    current, = vod.xtream_movie_items(available, "account-A")
+    key = resume.legacy_key(current)
+    history = resume.checkpoint({}, key, 90000, 600000, now=10)
+    pairs = [("offline", OfflineClient()), ("account-A", available)]
+    clients = dict(pairs if bad_account_first else reversed(pairs))
+    assert resume.resolve_current(key, history, [], clients) == current
+
+    available.get_vod_streams = lambda: []
+    with pytest.raises(ProviderError, match="unavailable"):
+        resume.resolve_current(key, history, [], clients)
+    assert resume.resolve_current(key, history, [], {"account-A": available}) is None
+
+
 def test_episode_fetches_only_its_own_series_and_preserves_episode_identity():
     a = movie(**{'resume-type': 'episode', 'series_id': 8});client = Client()
     item = resume.resolve_current(resume.item_key(a), record(a), [], {'account-A': client})
@@ -162,10 +201,30 @@ def test_modal_checkpoint_updates_to_other_items_are_not_overwritten():
     assert key in config['playback_bookmarks']
 
 
-def test_deleting_progress_disables_active_checkpoint_without_stopping_playback():
+def test_deleting_progress_disables_active_checkpoint_without_stopping_playback(monkeypatch, tmp_path):
+    import json
+    from threading import Lock
+
+    import options
     item = movie();key = resume.item_key(item)
     active = SimpleNamespace(_resume_key=key, _save_resume_checkpoint=lambda **kwargs: None)
-    saved = []
+    config_path = tmp_path / "iptvclient.conf"
+    monkeypatch.setattr(options, "get_config_write_target", lambda: str(config_path))
+    monkeypatch.setattr(options, "_CONFIG_PATH", None)
+    monkeypatch.setattr(options, "load_config", lambda: {
+        "playback_bookmarks": record(item), "playlists": ["preserve.m3u"],
+    })
+
+    class DetectRecursiveLock:
+        lock = Lock()
+
+        def __enter__(self):
+            assert self.lock.acquire(blocking=False), "recursive configuration lock"
+
+        def __exit__(self, *_):
+            self.lock.release()
+
+    monkeypatch.setattr(options, "_SAVE_LOCK", DetectRecursiveLock())
     class Dialog:
         def __init__(self, parent, config, save, resolve):
             save({})
@@ -173,7 +232,7 @@ def test_deleting_progress_disables_active_checkpoint_without_stopping_playback(
         def Destroy(self): pass
     cls, _ = extract_class('main.py', 'IPTVClient', ['_show_continue_watching'], {
         'playback_resume': resume, 'ContinueWatchingDialog': Dialog,
-        'XtreamCodesClient': Client, 'save_config': lambda config: saved.append(dict(config)),
+        'XtreamCodesClient': Client, 'save_config': options.save_config,
         'wx': SimpleNamespace(ID_OK=1), 'show_modal': lambda dialog: dialog.ShowModal(),
     })
     instance = cls();instance.config = {'playback_bookmarks': record(item)}
@@ -181,7 +240,9 @@ def test_deleting_progress_disables_active_checkpoint_without_stopping_playback(
     instance._playlist_load_token = 1
     instance.all_channels = [];instance.vod_groups = {};instance.provider_clients = {}
     instance._show_continue_watching()
-    assert active._resume_key == '' and instance.config['playback_bookmarks'] == {} and saved
+    assert active._resume_key == '' and instance.config['playback_bookmarks'] == {}
+    persisted = json.loads(config_path.read_text(encoding='utf-8'))
+    assert persisted['playback_bookmarks'] == {} and persisted['playlists'] == ['preserve.m3u']
 
 
 def test_choice_dialog_maps_escape_to_cancel_and_has_explicit_beginning_label(monkeypatch):
@@ -206,6 +267,7 @@ def dialog_model():
             'datetime': datetime, 'live_announce': SimpleNamespace(speak=lambda text: None),
         })
     instance = cls();instance._closed=False;instance._generation=1;instance._busy=False;instance._status={}
+    instance.store_key = 'playback_bookmarks'
     item=movie();key=resume.item_key(item)
     instance.config={'playback_bookmarks':record(item)}
     instance.rows=list(instance.config['playback_bookmarks'].items())

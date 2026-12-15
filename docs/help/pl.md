@@ -71,7 +71,7 @@ Lista kategorii zawiera grupy kanałów z twoich playlist. Jej pierwsze wiersze 
 
 ### Wyszukiwanie {#search}
 
-Wpisz w polu Szukaj, aby filtrować listę kanałów, a potem naciśnij Enter lub Tab, aby zastosować filtr i iść dalej. Szukanie we Wszystkich kanałach zagląda też do przewodnika po programach, więc szukanie tytułu audycji może wypisać kanały, które ją pokazują. Wyczyść pole i naciśnij Enter, aby znowu zobaczyć całą kategorię.
+Wpisz nazwę kanału lub jej fragment i naciśnij Enter albo Tab. Wyczyść pole i naciśnij Enter, aby ponownie wyświetlić całą kategorię. Aby wyszukać nadawaną właśnie audycję według tytułu, naciśnij Ctrl+W i użyj filtra.
 
 ### Lista kanałów {#channel-list}
 
@@ -102,6 +102,8 @@ Ulubione są zapisywane według dostawcy i kanału, nie według adresu strumieni
 
 Widok > Ostatnio oglądane zawiera listę kanałów, z których korzystałeś. Widok > Poprzedni kanał (Ctrl+0) powoduje powrót do kanału, który oglądałeś wcześniej.
 
+W oknie list ulubionych można wyeksportować jedną listę wraz z kolejnością kanałów, bez adresów strumieni i danych logowania. Na drugim komputerze zaimportuj ją pod nową nazwą. Sprawdź dopasowania i w razie wątpliwości wybierz lokalny kanał. Nieprzypisane pozycje zachowają swoją kolejność i można je dopasować później.
+
 ## Wideo na żądanie {#video-on-demand}
 
 Widok > Wideo na żądanie (filmy && seriale) przełącza listę kategorii z kanałów na żywo na filmy i seriale twojego dostawcy. Kategorie nazywają się Movies albo Series, po czym następuje kategoria dostawcy. Wybranie serialu wypisuje jego odcinki w kolejności sezonów i odcinków. Naciśnij Enter, aby odtworzyć film albo odcinek.
@@ -111,6 +113,10 @@ Widok > Telewizja na żywo && Powtórki wraca do kanałów na żywo. Pole wyszuk
 Wideo na żądanie działa najlepiej z kontami Xtream Codes, które porządnie opisują swój katalog. Dla zwykłych playlist M3U program rozpoznaje filmy i seriale po nazwach grup i numeracji odcinków.
 
 Odtwarzacz > Automatycznie odtwarzaj następny odcinek jest domyślnie wyłączone. Po włączeniu prawidłowo zakończony odcinek uruchamia dziesięciosekundowe odliczanie do kolejnego rozpoznanego odcinka. Odtwórz teraz zaczyna od razu; Anuluj lub Escape zatrzymuje kontynuację. Ręczne zatrzymanie i przedwczesny błąd jej nie uruchamiają. Zmiana odtwarzania lub listy unieważnia nieaktualną kontynuację; bez jednoznacznego następnego odcinka odtwarzanie kończy się.
+
+Odtwarzanie > Poprzedni odcinek (Ctrl+PageUp) i Następny odcinek (Ctrl+PageDown) przełączają odcinki bieżącego serialu. Skróty można zmienić. Podczas wyszukiwania odtwarzanie trwa nadal. Niedostępny lub niejednoznaczny odcinek nie powoduje przełączenia. Nowe odtwarzanie lub zmiana listy unieważnia poprzednie wyszukiwanie.
+
+Kontynuuj oglądanie pozwala wybrać typ: wideo na żądanie lub nagrania. Lokalne pozycje są przechowywane osobno. Sprawdzanie przeszukuje w tle tylko skonfigurowane foldery i wymaga zgodnej ścieżki oraz cech pliku. Brakujące lub zastąpione pliki nie są odtwarzane. Usuwanie lub czyszczenie pozycji dotyczy tylko wybranego typu.
 
 ## Menedżer playlist {#playlist-manager}
 
@@ -164,6 +170,8 @@ Jeśli zaimportowany przewodnik nie pojawia się dla kanału, sprawdź, czy jedn
 
 ### Teraz w programie {#whats-on-now}
 
+W programie według godziny podaj lokalną datę i godzinę. Wybierz wszystkie kanały, ulubione albo nazwaną listę i naciśnij Pokaż audycje. Każdy wiersz zawiera kanał, tytuł oraz godziny rozpoczęcia i zakończenia. Dla zaznaczonej audycji możesz zaplanować nagranie lub ustawić przypomnienie.
+
 Plik > Teraz w programie (Ctrl+W) wypisuje każdą audycję nadawaną teraz na wszystkich kanałach, w formie „audycja - kanał".
 
 - Wpisywanie liter przeskakuje do pierwszej audycji zaczynającej się od nich.
@@ -172,6 +180,8 @@ Plik > Teraz w programie (Ctrl+W) wypisuje każdą audycję nadawaną teraz na w
 - Zaplanuj nagrywanie, albo menu audycji, planuje jej nagranie.
 - Escape zamyka okno.
 
+W przewodniku według czasu wybierz audycję i otwórz Szczegóły audycji. Możesz odczytać opis, tytuł i numer odcinka, jeśli podano je w przewodniku. Escape przenosi z powrotem do zaznaczonego wiersza.
+
 ### Przewodnik kanału (Pokaż EPG) {#channel-epg}
 
 Pokaż EPG..., w menu kanału, wypisuje audycje tego kanału od nadawanej teraz po tyle, ile przewodnik ma. Audycja nadawana teraz idzie pierwsza.
@@ -179,6 +189,12 @@ Pokaż EPG..., w menu kanału, wypisuje audycje tego kanału od nadawanej teraz 
 - Tab przełącza między listą a opisem podświetlonej audycji.
 - Klawisz aplikacji albo Shift+F10 na audycji oferuje Zaplanuj nagrywanie.
 - Escape zamyka okno.
+
+Przypomnienie oferuje Przypomnij ponownie za 5 minut oraz, przed rozpoczęciem, Przypomnij na początku programu. Odroczenie jest zapisywane i zachowywane po ponownym uruchomieniu; musi przypadać przed końcem programu. Zamknij potwierdza komunikat. Aplikacja musi działać; przypomnienia nie wybudzają komputera.
+
+Eksportuj do kalendarza w menu kontekstowym programu lub dla wybranego przypomnienia zapisuje plik .ics. Zawiera tytuł, kanał oraz początek i koniec w UTC, które kalendarz może wyświetlić w swojej strefie. Nie planuje nagrywania ani wybudzenia i nie uruchamia odtwarzania.
+
+W przypomnieniach o audycjach otwórz przegląd zmian w programie telewizyjnym. Porównaj wcześniejszą i nową godzinę i potwierdź zmianę. Jeśli powiadomienie zostało odroczone, możesz zachować odstęp względem nowej godziny rozpoczęcia lub przywrócić zwykłe wyprzedzenie. Zaznacz pole powiadomień, aby otrzymywać takie informacje po aktualizacji programu.
 
 ## Powtórki {#catch-up}
 
@@ -235,6 +251,8 @@ Wycisz / Włącz dźwięk wycisza wbudowany odtwarzacz bez wstrzymywania odtwarz
 
 W menu Odtwarzanie wbudowanego odtwarzacza Dodaj nazwaną zakładkę zapisuje bieżącą pozycję materiału na żądanie lub lokalnego nagrania. Wymagane są przewijanie i znany czas trwania. Nazwane zakładki pokazuje wpisy bieżącego materiału: Enter lub Przejdź do zakładki otwiera pozycję; Zmień nazwę i Usuń zarządzają wybranym wpisem. Nazwy muszą być unikalne w obrębie materiału. Łącznie można zapisać do 1000 zakładek, niezależnie od automatycznej pozycji wznowienia.
 
+Gdy działa lokalny bufor, polecenie Odtwarzanie > Zapisz ostatnie minuty zapisuje fragment w nowym pliku MPEG-TS. Podaj długość w sekundach i nazwę pliku. Zapisywane są całe segmenty, więc fragment może zaczynać się nieco wcześniej. Eksport można anulować.
+
 ### Ścieżki audio {#audio-tracks}
 
 Kanały mogą nieść wiele ścieżek audio, na przykład inne języki albo audiodeskrypcję. Naciśnij A, aby przejść do następnej ścieżki, użyj Odtwarzanie > Ścieżka audio, albo Tab do Wybierz ścieżkę dźwiękową, które zawsze nazywa grającą ścieżkę.
@@ -243,9 +261,18 @@ Wybrana ścieżka jest zapamiętywana dla tego kanału i wraca następnym razem.
 
 ### Odczytywanie napisów {#subtitle-speech}
 
+Podczas odtwarzania lokalnego nagrania MKV wybierz w menu odtwarzania **Odczytaj osadzoną ścieżkę napisów**, a następnie język i ścieżkę. Gdy odczytywanie napisów jest włączone, tekst jest wypowiadany w odpowiednich momentach nagrania. Można też ponownie odsłuchać bieżący lub poprzedni napis. Ścieżki graficzne są oznaczone na liście. Zmiana źródła napisów lub zatrzymanie odtwarzania kończy odczyt tej ścieżki.
+
 Tekst napisów pojawia się w filmie, jeśli dostarcza go strumień. Odtwarzanie > Załaduj plik z napisami przyjmuje zewnętrzny plik napisów. Włącz Odtwarzanie > Odczytuj napisy (Shift+S), a wybrany głos odczyta każdy napis z wczytanego pliku SRT, ASS, SSA lub WebVTT w chwili jego pojawienia się, także przy ukrytym oknie odtwarzacza. Bieżący napis jest też wyświetlany jako tekst na końcu elementów sterujących odtwarzacza. Wbudowany odtwarzacz nie może jeszcze odczytywać napisów zawartych w samym strumieniu.
 
 Odtwarzanie > Odczytaj bieżący napis (C) odczytuje napis widoczny na ekranie albo ostatni wyświetlony, gdy żaden nie jest widoczny. Odtwarzanie > Poprzedni napis (Page Up) i Następny napis (Page Down) przechodzą po już wyświetlonych napisach, więc możesz ponownie usłyszeć przegapioną linię. Nigdy nie wyprzedzają odtwarzania i działają niezależnie od tego, czy Odczytuj napisy jest włączone. W systemie Windows pozycja Opcje > Czytanie napisów > Tempo głosu aplikacji… pozwala wybrać wartość od -10 do 10; 0 oznacza zwykłe tempo. Nie zmienia to prędkości odtwarzania ani ustawień czytnika ekranu.
+
+Odtwarzanie > Synchronizacja napisów (Ctrl+Shift+T) ustawia przesunięcie do dziesięciu minut w każdą stronę, w milisekundach z krokiem 500 ms. Wartości dodatnie opóźniają wyświetlanie i odczyt napisów z pliku. Reset ustawia zero; Anuluj zachowuje poprzednią wartość. Nowy materiał resetuje ustawienie. Prędkość materiału i czytnika ekranu pozostaje bez zmian.
+
+Podczas odtwarzania lokalnego nagrania menu odtwarzania umożliwia wyszukanie tekstu we wczytanym pliku napisów lub na osadzonej ścieżce tekstowej. Wybierz wynik i naciśnij Enter, aby przejść do tego miejsca. Możesz zmieniać prędkość od 0,75× do 2×. Wybierz normalną prędkość, aby wrócić do 1×.
+
+W menu Odtwarzanie polecenie **Zapisz transkrypcję napisów** eksportuje ścieżkę tekstową ze znacznikami czasu. W wynikach wyszukiwania zaznacz wiersze i wybierz **Zapisz wybrane napisy**. Aby przejść do wybranego miejsca, zaznacz jeden wiersz i naciśnij Enter.
+
 ### Urządzenie wyjścia audio {#audio-output-device}
 
 Odtwarzanie > Urządzenie wyjścia audio... (D) wybiera głośniki albo słuchawki, których używa odtwarzacz, na przykład aby odsunąć dźwięk telewizji od czytnika ekranu. Domyślne systemu podąża za domyślnym urządzeniem Windows. Wybór jest zapamiętywany.
@@ -279,6 +306,10 @@ Nagrania podążają za tym samym wyborem. Nagranie wyłącznie dźwiękowe trzy
 
 ## Nagrania {#recordings}
 
+W bibliotece zaznacz jedno lub kilka nagrań i dodaj je do kolejki odtwarzania. Otwórz kolejkę, aby sprawdzić kolejność. Ctrl+Strzałka w górę lub w dół przesuwa pozycję, a Delete ją usuwa. Każde nagranie jest odtwarzane od początku. Zatrzymanie odtwarzacza przerywa odtwarzanie kolejki. Można też zatrzymać ją po zakończeniu bieżącego nagrania. Brakujący, zmieniony lub wciąż nagrywany plik zatrzymuje kolejkę. W oknie **Rozdziały nagrania** wybierz rozdział według nazwy i czasu rozpoczęcia, a następnie naciśnij Enter.
+
+W bibliotece nagrań wybierz plik i otwórz listę czasów wystąpienia problemów. Naciśnij Enter na wybranej pozycji, aby uruchomić wbudowany odtwarzacz od tego miejsca. Czasy przybliżone są oznaczone. Potrzebny jest dziennik odpowiadający nagraniu.
+
 Program może nagrywać dowolny kanał do pliku, podczas gdy oglądasz coś innego, albo gdy nic nie gra.
 
 - Nagrania > Rozpocznij nagrywanie (Ctrl+Shift+R) nagrywa podświetlony kanał. Naciśnięte ponownie, się zatrzymuje.
@@ -290,7 +321,7 @@ Program może nagrywać dowolny kanał do pliku, podczas gdy oglądasz coś inne
 
 Nagrywanie oglądanego programu we wbudowanym odtwarzaczu używa tego samego połączenia z dostawcą, więc działa także przy kontach pozwalających na jeden strumień naraz.
 
-Zatrzymanie nagrania może chwilę potrwać, zanim jego plik zostanie domknięty. Przy zamykaniu aplikacji trwające jeszcze nagrania również są zatrzymywane; program najpierw daje im krótką chwilę na domknięcie plików.
+Po zatrzymaniu nagrywania lub zamknięciu aplikacji program daje czas na ukończenie zapisu pliku. Czas zależy od pliku i formatu nagrania.
 
 Nagrania > Monitorowanie miejsca na nagrania sprawdza wolne miejsce co pięć sekund podczas nagrywania. Ostrzeżenie jest domyślnie włączone poniżej 1024 MiB. Automatyczne zatrzymywanie jest początkowo wyłączone; włącz je i wybierz próg, domyślnie 256 MiB, aby program rozpoczął prawidłowe zamykanie plików, zanim dysk się zapełni. Próg ostrzegania nie może być niższy od progu zatrzymania. Nagrania na tym samym dysku otrzymują wspólne ostrzeżenie; przy włączonym zatrzymywaniu wszystkie zostaną zatrzymane. Kontrola nie rezerwuje miejsca ani nie gwarantuje zamknięcia plików na pełnym lub odłączonym dysku.
 
@@ -300,16 +331,26 @@ Wyszukuj według tytułu, kanału lub daty. Odtwórz / Wznów otwiera plik i pro
 
 Przenieś do kosza nagrań umieszcza plik w koszu aplikacji wewnątrz jego folderu nagrań i nie zwalnia miejsca. Pokaż usunięte nagrania wyświetla te pliki. Przywróć nagranie przenosi plik do pierwotnego folderu bez nadpisywania istniejących plików. W tym widoku Usuń plik nagrania usuwa go trwale po potwierdzeniu. Usunięcie wpisu z Zaplanowanych nagrań nie usuwa pliku multimedialnego.
 
+Wszystkie foldery nagrań łączy skonfigurowane foldery. Filtruj według stanu i sortuj według daty, tytułu, czasu trwania lub rozmiaru; Malejąco odwraca kolejność. Ctrl+A zaznacza wszystkie widoczne wiersze; wyświetlana jest liczba i łączny rozmiar. Kosz, trwałe usuwanie i przywracanie obsługują wiele plików; odtwarzanie i zmiana tytułu wymagają jednego. Skanowanie i filtrowanie działa w tle; zamknięcie nie przerywa zatwierdzonych operacji.
+
+Biblioteka nagrań > Eksportuj listę do CSV zapisuje przefiltrowaną i posortowaną listę z tytułem, kanałem, datą, czasem trwania, stanem i rozmiarem. Pomija ścieżki i adresy strumieni; chroni tekst przed interpretacją jako formuły arkusza. Przy zamykaniu zapamiętuje folder, wyszukiwanie, filtr i sortowanie. Usunięte nagrania są zawsze ukryte po ponownym otwarciu. Eksport odbywa się tylko na żądanie, bez ponownego skanowania mediów.
+
+W edytorze **Zapisz kolejkę** zachowuje pozostałe nagrania w ustalonej kolejności. W tym samym oknie można wczytać lub usunąć zapisaną kolejkę. Pliki są sprawdzane w chwili rozpoczęcia odtwarzania. W **Powiadomieniach o nagraniach** można wybrać okno dialogowe, komunikat głosowy lub sam wpis w historii. Aby zapisać fragment, dodaj nazwaną zakładkę do lokalnego nagrania, wybierz **Zapisz fragment nagrania** w menu Odtwarzanie i wskaż granice. Obraz i dźwięk zostaną zapisane w nowym pliku MKV w tle.
+
 ### Format nagrywania {#recording-formats}
 
 Nagrania > Format nagrywania wybiera, jak nagrania są zapisywane:
 
 - Jakość dostawcy (kopia, MKV): strumień dokładnie taki, jak nadany, ze wszystkimi ścieżkami audio i napisów. Zachowuje wszystko, co dostawca wysyła.
-- Jakość dostawcy (kopia, MP4): ten sam obraz i dźwięk w pliku MP4, który odtwarza więcej urządzeń, bez napisów i teletekstu.
+- MP4 kopiuje oryginalny obraz i koduje wszystkie ścieżki audio do AAC z docelową przepływnością 192 kbit/s na ścieżkę. Pomija napisy i teletekst. MKA zachowuje wszystkie ścieżki audio w oryginalnym kodowaniu.
 - Ponowne kodowanie x264 (MKV albo MP4): mniejszy, ponownie zakodowany plik. Zużywa znacznie więcej czasu procesora.
 - Tylko dźwięk (MP3 V0, FLAC, WAV, AAC M4A albo Opus): tylko dźwięk, przydatne dla radia.
 
 ### Zaplanowane nagrania {#scheduled-recordings}
+
+W zaplanowanych nagraniach polecenie **Sprawdź zmiany w przewodniku** szuka audycji na tym samym kanale w przedziale sześciu godzin przed pierwotnym początkiem i po nim. Przed zatwierdzeniem porównaj godziny, marginesy i ewentualne konflikty. Nagrania ręczne i powtarzane o stałej porze zachowują swoje godziny. Możesz włączyć powiadomienia po aktualizacji przewodnika. Wyszukiwanie innej emisji uwzględnia również tę samą godzinę w innym źródle. Jeśli ustawiono limit konta, zobaczysz wymaganą liczbę połączeń i dopuszczalne maksimum.
+
+W menu kontekstowym oczekującego nagrania cyklicznego wybierz Pomiń tylko ten termin. Po zatwierdzeniu usłyszysz, kiedy nastąpi kolejne nagranie. Pominięte, nieudane lub częściowe nagranie możesz pobrać do osobnego pliku, jeśli audycja jest jeszcze w archiwum kanału i dostępne jest połączenie do nagrywania.
 
 Aby nagrać przyszłą audycję, wybierz Zaplanuj nagrywanie na audycji w Pokaż EPG..., Teraz w programie albo w wierszu audycji w wynikach wyszukiwania. Zaplanuj nagrywanie na kanale otwiera jego przewodnik, abyś najpierw wybrał audycję.
 
@@ -335,9 +376,21 @@ W Windows opcja Nagrania > Zapobiegaj automatycznemu uśpieniu podczas nagrywani
 
 Wybudzaj dla zaplanowanych nagrań (Windows) jest domyślnie wyłączone. Po włączeniu żąda wybudzenia 60 sekund przed rozpoczęciem następnego nagrania, z uwzględnieniem zapasu przed programem. Aplikacja musi pozostać otwarta, a sprzęt i ustawienia zasilania muszą obsługiwać czasomierze wybudzania. Funkcja nie uruchamia wyłączonego komputera. Zmiany i anulowania aktualizują czasomierz; zamknięcie aplikacji go usuwa.
 
+Konflikty nagrań w Zaplanowanych nagraniach pokazują nakładanie się wybranego wpisu, uwzględniając zapas czasu. Szczegóły obejmują kanał, nazwę konta i rzeczywisty przedział. Edytuj godziny otwiera istniejący edytor. Potwierdzenie oferuje te szczegóły i Zaplanuj mimo to. Znany limit zawęża porównanie do tego samego konta; inaczej są to tylko nakładające się terminy, bez założenia limitu dostawcy.
+
+Wybierz dni powtarzania w Planowaniu według czasu albo użyj Zaplanowane nagrania > Powtarzaj w wybrane dni tygodnia dla jednego oczekującego nagrania, które nie jest regułą serialu. Brak wyboru oznacza nagranie jednorazowe. Przy tworzeniu pierwszy początek musi przypadać w wybranym dniu. Kolejne terminy zachowują lokalne godziny programu, przejście przez północ i zapas czasu; nieistniejące przedziały przy zmianie czasu są pomijane. Aplikacja musi działać. Nadal obowiązują limity połączeń.
+
+Z menu kontekstowego zaplanowanego nagrania lub okna konfliktów wybierz Znajdź inną emisję. Wyszukiwanie obejmuje najbliższe 14 dni. Zgodny numer oznacza ten sam odcinek. Sama zgodność tytułu oznacza możliwą powtórkę. Przed zatwierdzeniem sprawdź czas emisji i konflikty. Pozostałe nagrania zachowują swoje terminy.
+
+W menu kontekstowym zaplanowanych nagrań możesz wstrzymać regułę cykliczną lub nagrywanie serialu na okres obejmujący obie wskazane daty. Nagrywanie zostanie wznowione od następnej pasującej emisji. Przerwę można zakończyć wcześniej. Zaznacz kilka nadchodzących nagrań, aby wyeksportować je do jednego pliku .ics z uwzględnieniem dodatkowego czasu przed audycją i po niej. Przy zamykaniu aplikacja pyta o potwierdzenie zatrzymania trwającego nagrania i kończy zapis plików. Przed zatwierdzeniem można sprawdzić termin pierwszego pominiętego nagrania i pierwszego nagrania po przerwie, o ile są już znane.
+
+W zaplanowanych nagraniach naciśnij Ctrl+F, aby filtrować według tytułu lub kanału. Możesz wyświetlić nadchodzące siedem dni, nagrania nieudane i częściowe lub wstrzymane reguły. Wyczyść wyszukiwanie i wybierz Wszystkie, aby wrócić do pełnej listy.
+
 ### Margines nagrywania {#schedule-padding}
 
 Audycje rzadko zaczynają się i kończą dokładnie na czas. Nagrania > Margines nagrywania... ustawia, ile minut przed audycją zaczyna się zaplanowane nagranie i ile minut po jej końcu nagrywa dalej. Nagrania ręczne nie są dotknięte. Pobieranie powtórek używa tych samych minut: okno archiwum żądane od dostawcy jest o nie poszerzane, gdy tylko dostawca może je udostępnić, a pobieranie jest ponawiane, gdy plik okaże się krótszy niż program.
+
+W menu kontekstowym oczekującego nagrania wybierz Marginesy tego nagrania. Pierwotne godziny audycji zostaną zachowane. W przypadku nagrania cyklicznego możesz zastosować zmianę także do kolejnych terminów.
 
 ### Wyłączanie po nagraniach {#shutdown-after-recordings}
 
@@ -465,9 +518,13 @@ Pytania, zgłoszenia błędów i nowości o wydaniach:
 - Grupa Telegram SerrebiProjects: https://t.me/SerrebiProjects
 - Zgłoszenia błędów i sugestie na GitHubie: https://github.com/serrebidev/Accessible-IPTV-Client/issues
 
-Pomoc > O programie... pokazuje używaną wersję i linkuje obie. Przy zgłaszaniu problemu Pomoc > Kopiuj dziennik i informacje diagnostyczne daje szczegóły potrzebne do namierzenia go.
+Pomoc > O programie... pokazuje używaną wersję i linkuje obie. Przy zgłaszaniu problemu Pomoc > Kopiuj dziennik i informacje diagnostyczne daje szczegóły potrzebne do namierzenia go. Pomoc > Zgłoś problem na GitHubie pyta o tytuł i opis, a potem otwiera stronę nowego zgłoszenia na GitHubie z oboma polami i wersją programu; zaloguj się i naciśnij „Create”.
+
+Jeśli przeglądarka nie otworzy zgłoszenia, spróbuj ponownie lub skopiuj tytuł i opis przyciskiem „Kopiuj zgłoszenie”.
 
 ## Narzędzia osobiste {#personal-tools}
+
+Na nazwanej liście ulubionych zaznacz niedostępny kanał i wybierz Przypisz ponownie niedostępny kanał. Wyszukaj kanał zastępczy i zatwierdź wybór. Pozycja na liście zostanie zachowana.
 
 Pozostaw aplikację otwartą, aby działały zaplanowane nagrania, przypomnienia i powiadomienia zapisanych wyszukiwań. Przypomnienia i powiadomienia wyszukiwań nie wybudzają komputera. Nagrania mogą żądać wybudzenia w Windows po włączeniu opcji opisanej w Zaplanowanych nagraniach.
 
@@ -478,3 +535,5 @@ Pozostaw aplikację otwartą, aby działały zaplanowane nagrania, przypomnienia
 - Zaszyfrowany eksport zawiera też harmonogramy, przypomnienia i historię wyszukiwań, bez plików multimedialnych. Import pokazuje liczbę zastępowanych wpisów i zamyka aplikację; otwórz ją ponownie. Najpierw zakończ nagrania i pobieranie. Minione lub wcześniej rozpoczęte nagrania nie uruchomią się ponownie. Starsze kopie zastępują tylko ustawienia i zachowują lokalne harmonogramy i przypomnienia.
 
 Widok > Historia powiadomień przechowuje ostatnich 200 powiadomień dodanych do kolejki w bieżącej sesji. Wybierz wpis, aby przeczytać Szczegóły; Odśwież aktualizuje listę, a Kopiuj szczegóły kopiuje tekst. Rozpoznawalne dane logowania w adresach URL i odpowiednich wierszach są maskowane w historii i kopiowanym tekście. Nie gwarantuje to braku prywatnych danych w dowolnej wiadomości. Wyczyść historię wymaga potwierdzenia. Historia znika po zamknięciu aplikacji; istniejące pliki dziennika pozostają niezmienione.
+
+Zapisywanie przypomnień i historii wyszukiwania, szyfrowanie kopii oraz operacje na ich plikach działają w tle. Błąd zapisu zachowuje poprzednie dane. Wpisy z nieprawidłowym stanem są pomijane po zachowaniu oryginalnego pliku; jeśli to się nie uda, zmiany są blokowane. Indeks nagrań ma wspólny limit rozmiaru przy odczycie i zapisie; zbyt duży zamiennik nie nadpisuje starego indeksu.

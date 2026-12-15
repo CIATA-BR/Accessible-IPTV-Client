@@ -1,6 +1,170 @@
 # Changelog
 
 Readable release history for Accessible IPTV Client. New entries are prepended automatically by `build.bat release`. Older entries were reconstructed from the [Forgejo mirror](https://git.serrebiradio.com/serrebi/Accessible-IPTV-Client).
+## v1.152.14 - 2026-12-04
+
+### Bug fixes
+
+- Fix recording, playback, playlist and VOD regressions (#56)
+
+## v1.152.13 - 2026-12-04
+
+### Bug fixes
+
+- Fix recording, playback, playlist and accessibility regressions (#55)
+
+## v1.152.12 - 2026-12-04
+
+### Other changes
+
+- Protect recordings during shutdown and verify archive download output (#54)
+
+## v1.152.11 - 2026-12-03
+
+### Bug fixes
+
+- Fix recording space checks, seeks, subtitle decoding and settings recovery (#53)
+
+## v1.152.10 - 2026-12-03
+
+### Other changes
+
+- Ignore nested XMLTV metadata and restore Hungarian release note (#52)
+
+## v1.152.9 - 2026-12-01
+
+### Other changes
+
+- Polish Hungarian localization for v1.152.8 (#51)
+
+## v1.152.8 - 2026-11-30
+
+### Other changes
+
+- Preserve guide, recording and backup data (#50)
+
+## v1.152.7 - 2026-11-30
+
+### Bug fixes
+
+- Fix remaining guide, recording, and playback regressions (#49)
+
+## v1.152.6 - 2026-11-28
+
+### Bug fixes
+
+- Fix recording, playback, and schedule regressions
+
+## v1.152.5 - 2026-11-28
+
+### Other changes
+
+- Refine Hungarian menus, help and release notes
+
+## v1.152.4 - 2026-11-27
+
+### Other changes
+
+- Improve recording workflows and playback tools
+
+## v1.152.3 - 2026-11-27
+
+### Other changes
+
+- Refine Hungarian menus, help and release notes (#45)
+
+## v1.152.2 - 2026-11-27
+
+### Other changes
+
+- Improve recording reliability, scheduling and local playback (#44)
+
+## v1.152.1 - 2026-11-26
+
+### Other changes
+
+- Polish Hungarian UI, user guide and release notes (#43)
+
+## v1.152.0 - 2026-11-24
+
+### Features
+
+- Report an issue on GitHub from the Help menu
+
+## v1.151.6 - 2026-11-23
+
+### Other changes
+
+- Improve recording plans and local playback accessibility
+
+## v1.151.5 - 2026-11-21
+
+### Other changes
+
+- Improve recording scheduling and add local broadcast clips and portable favourites
+
+## v1.151.4 - 2026-11-21
+
+### Other changes
+
+- Recover recurring recordings and extend the guide and recording library
+- MacOS legs to the xcode-27 image (macOS 27)
+- All runs on GitHub runners, macOS legs on newest image
+
+## v1.151.3 - 2026-11-20
+
+### Other changes
+
+- Improve durable planning and add recording exports (#39)
+- Run checks on GitHub runners, not the local Forgejo runner
+
+## v1.151.2 - 2026-11-18
+
+### Bug fixes
+
+- Start the built-in player at 100 percent volume
+
+### Documentation
+
+- Add reviewed Hungarian CREDITS translation (#38)
+
+## v1.151.1 - 2026-11-17
+
+### Bug fixes
+
+- Hungarian localization for v1.150.67-v1.151.0 release notes and About credits
+
+## v1.151.0 - 2026-11-17
+
+### Features
+
+- Allow the built-in player volume to boost up to 200 percent
+
+## v1.150.68 - 2026-11-16
+
+### Accessibility
+
+- Make every About link a tab stop
+
+## v1.150.67 - 2026-11-16
+
+### Bug fixes
+
+- Drop upload-artifact steps Forgejo rejects after publish
+
+### Documentation
+
+- Expand About dialog with credits and links
+- Add About links to credits
+- Standardize README and add credits
+
+## v1.150.66 - 2026-11-15
+
+### Other changes
+
+- Improve recording tools, playback navigation and data recovery (#36)
+- Complete Hungarian v1.150.65 notes and isolate the native dialog test (#35)
+
 ## v1.150.65 - 2026-11-12
 
 ### Bug fixes

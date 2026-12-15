@@ -12,23 +12,15 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 "X-Generator: tools/i18n_tools.py\n"
 
-#: CHANGELOG.md:12
-msgid "Add accessible playback and recording tools with safer state recovery (#34)"
-msgstr "Nouveaux outils de lecture et d'enregistrement accessibles avec une récupération d'état plus sûre (#34)"
-
-#: CHANGELOG.md:28
-msgid "Build the .deb in local WSL"
-msgstr "Compiler le .deb dans WSL en local"
-
-#: CHANGELOG.md:24
-msgid "Drain a rejected upload before answering 404"
-msgstr "Lire entièrement un envoi refusé avant de répondre 404"
-
-#: CHANGELOG.md:18
-msgid "Improve DVR reliability and add accessible recording and playback tools (#33)"
-msgstr "Améliore la fiabilité du DVR et ajoute des outils d'enregistrement et de lecture accessibles (#33)"
-
 #: CHANGELOG.md:8
-msgid "Retry transient Forgejo upload failures"
-msgstr "Réessaie les échecs d'envoi transitoires vers Forgejo"
+msgid "Fix recording, playback, playlist and VOD regressions (#56)"
+msgstr "Corriger les régressions d'enregistrement, de lecture, de listes de lecture et de VOD (#56)"
+
+#: CHANGELOG.md:14
+msgid "Fix recording, playback, playlist and accessibility regressions (#55)"
+msgstr "Corriger les régressions d'enregistrement, de lecture, de listes de lecture et d'accessibilité (#55)"
+
+#: CHANGELOG.md:20
+msgid "Protect recordings during shutdown and verify archive download output (#54)"
+msgstr "Protéger les enregistrements pendant l'arrêt et vérifier le fichier de sortie des téléchargements d'archive (#54)"
 

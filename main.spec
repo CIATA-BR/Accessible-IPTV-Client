@@ -87,6 +87,13 @@ hidden_imports = [
     'recording_power',
     'recording_limits',
     'recording_limits_ui',
+    'background_tasks',
+    'planning_tools',
+    'planning_tools_ui',
+    'recording_library_ui',
+    'recording_queue',
+    'recording_media',
+    'recording_conflicts_ui',
 ] + chardet_pipeline_hiddenimports
 
 # Explicitly add some submodules that PyInstaller might miss

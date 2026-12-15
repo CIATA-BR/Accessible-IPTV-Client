@@ -1,5 +1,8 @@
 # Playback (libVLC, buffering, subtitles)
 
+- Local recording progress lives in `recording_playback_bookmarks`, separately from provider VOD progress. Continue Watching selects the store explicitly and resolves local files on demand, using configured folders and exact path/size/mtime identity. Do not scan recording folders to resolve a provider movie. History edits must check a false save result; durable UI writes run on a worker, and publish changes back on the GUI thread only after success.
+- Manual episode navigation is one background request at a time, with playback, playlist and request-generation guards. It never stops the playing stream to inspect a catalogue. Subtitle timing uses milliseconds in the UI and microseconds for libVLC; positive delay moves display and file-subtitle speech later. Clear queued speech and invalidate file-source cue history when it changes. Timing changes never call `set_rate` or change screen-reader settings.
+
 Moved here from `agents.md` on 2026-10-22, verbatim. `agents.md`
 points at this file; read it before changing the code it names and
 grep it for the module, symbol or error you are about to touch.
@@ -48,3 +51,16 @@ grep it for the module, symbol or error you are about to touch.
 - Real-source audit (2026-10-31): a python-vlc probe that mirrors the quick-start profile (`:network-caching=500` plus the player's `:clock-jitter=1500`, `:http-reconnect`, `:rtsp-tcp`, `:adaptive-use-access=1` per-media options) confirmed the design end to end against a channel 60 ms away (tv.serrebiradio.com, 2026-10-31): Playing 1.0 s after open (including the server's http→https redirect), first decoded audio 1.5 s, 60 s continuous playback with zero rebuffers, decoded/`get_time` media clock advancing exactly 1.0 s per wall second - playback sits about half a second behind the delivered edge and never plays slower than real time to build a cushion. Measure it the same way when a latency or cushion claim must be checked against a real provider, not with a synthetic source.
 
 - Explicit VOD seeks are generation-bound requests, not completed positions. Wait for libVLC's clock to confirm them before saving a resume checkpoint; reject stale stream generations and report ignored requests. Invalidate timed-text speech history at every explicit seek while preserving the parsed cue index. Live playback and playback rate are untouched.
+- The built-in player starts at 100 percent and never seeds its volume from `audio_get_volume()`. libVLC 3.0.24 reports 0 straight after `media_player_new()` (20 of 20 reads) and the real level about 50 ms later, so reading it at construction started playback silent.
+- A local file's libVLC Ended state can arrive after the media clock resets. Queue hand-offs use the file's end event and a session token. Stop, Close and unrelated playback invalidate it. A Matroska subtitle selected for speech uses FFmpeg's stream index for both enumeration and extraction; libVLC's visual track IDs are a different namespace.
+
+- Resolve a portal playback link on demand and discard results from superseded selections. Local subtitle search uses the selected text timeline and the current subtitle delay when seeking. Reset a manually changed playback rate at the next media change.
+
+- Stop the existing libVLC session and retire queued start work when either reconnect budget expires. After disabling transport controls, give keyboard focus to an enabled control if the toolkit leaves it on the disabled button or clears it.
+
+- Subtitle file BOMs and valid UTF-8 take precedence. In the Hungarian UI, a weak legacy-encoding guess and possible double-acute letters warrant a comparison of Windows-1250 and Windows-1252. Keep the original result unless that comparison favors Windows-1250 and identifies Hungarian. The same bytes can represent Western European accents.
+- A negative player clock cannot confirm a seek. Cap the confirmation tolerance at half the requested distance so the old position cannot confirm a short jump. Keep the existing keyframe tolerance for longer seeks.
+
+- A plain external-player launch failure releases its debounce immediately. Only the current request may clear the guard because a newer launch may have started while the old launch was failing.
+
+- VOD catalogues are scoped to the current source even while the live view is selected. An episode request has its own identity within a catalogue. Back, category/filter changes and view replacement invalidate pending episode results and errors. Keep M3U series grouping and flat URL deduplication scoped to a playlist so same-name series and playback checkpoints stay independent.

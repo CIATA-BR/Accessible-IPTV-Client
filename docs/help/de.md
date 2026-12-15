@@ -71,7 +71,7 @@ Die Kategorieliste enthält die Sendergruppen Ihrer Wiedergabelisten. Ihre erste
 
 ### Suchen {#search}
 
-Tippen Sie ins Suchfeld, um die Senderliste zu filtern, und drücken Sie dann Enter oder Tab, um den Filter anzuwenden und weiterzugehen. Die Suche in Alle Sender durchsucht auch die Programmzeitschrift; eine Suche nach einem Sendungstitel listet also die Sender auf, die sie zeigen. Leeren Sie das Feld und drücken Sie Enter, um wieder die ganze Kategorie zu sehen.
+Geben Sie den Sendernamen oder einen Teil davon ein und drücken Sie Eingabe oder Tab. Leeren Sie das Suchfeld und drücken Sie Eingabe, um die ganze Kategorie wieder anzuzeigen. Aktuelle Sendungen finden Sie nach Titel mit Strg+W im Filterfeld.
 
 ### Die Senderliste {#channel-list}
 
@@ -102,6 +102,8 @@ Favoriten werden nach Anbieter und Sender gespeichert, nicht nach Stream-Adresse
 
 Unter „Ansicht“ > „Zuletzt angesehen“ werden die von Ihnen abgespielten Kanäle aufgelistet. „Ansicht“ > „Vorheriger Kanal“ (Strg+0) wechselt zurück zu dem Kanal, den Sie zuvor gesehen haben.
 
+Unter Favoritenlisten können Sie eine einzelne Liste in ihrer Reihenfolge ohne Streamadressen und Zugangsdaten exportieren. Importieren Sie sie auf dem anderen Rechner unter einem neuen Namen. Prüfen Sie die Zuordnung und wählen Sie bei mehreren Treffern den lokalen Sender aus. Offene Einträge behalten ihren Platz und lassen sich später zuordnen.
+
 ## Video-on-Demand {#video-on-demand}
 
 Ansicht > Video-on-Demand (Filme && Serien) schaltet die Kategorieliste von Live-Sendern auf die Filme und Serien Ihres Anbieters um. Kategorien heißen Movies oder Series, gefolgt von der Anbieterkategorie. Die Wahl einer Serie listet ihre Folgen in Staffel- und Folgenreihenfolge. Drücken Sie Enter, um einen Film oder eine Folge abzuspielen.
@@ -111,6 +113,10 @@ Ansicht > Live-TV && Nachholen schaltet auf Live-Sender zurück. Das Suchfeld le
 Video-on-Demand funktioniert am besten mit Xtream-Codes-Konten, die ihr Angebot korrekt beschreiben. Bei reinen M3U-Wiedergabelisten erkennt das Programm Filme und Serien an ihren Gruppennamen und Folgennummern.
 
 Player > Nächste Folge automatisch abspielen ist standardmäßig aus. Nach einem regulär beendeten Serienteil beginnt bei aktivierter Option ein Countdown von zehn Sekunden zur nächsten eindeutig erkannten Folge. Jetzt abspielen startet sofort; Abbrechen oder Escape beendet den Vorgang. Manuelles Stoppen und vorzeitige Wiedergabefehler lösen ihn nicht aus. Änderungen an Wiedergabe oder Wiedergabeliste verwerfen veraltete Fortsetzungen. Ohne eindeutige nächste Folge endet die Wiedergabe.
+
+Wiedergabe > Vorherige Episode (Strg+BildAuf) und Nächste Episode (Strg+BildAb) wechseln innerhalb der aktuellen Serie. Die Tastenkürzel sind anpassbar. Während der Suche läuft die Wiedergabe weiter. Fehlende oder mehrdeutige Episoden bewirken keinen Wechsel. Eine neue Wiedergabe- oder Wiedergabelistenanforderung verwirft das Suchergebnis.
+
+Weitersehen bietet eine Typauswahl für Video auf Abruf oder Aufnahmen. Lokale Positionen werden getrennt gespeichert. Die Prüfung sucht im Hintergrund nur in eingerichteten Aufnahmeordnern und verlangt passenden Pfad und passende Dateimerkmale. Fehlende oder ersetzte Dateien werden nicht abgespielt. Entfernen und Leeren betrifft nur den gewählten Typ.
 
 ## Wiedergabelisten-Manager {#playlist-manager}
 
@@ -164,6 +170,8 @@ Wenn eine importierte Zeitschrift bei einem Sender nicht erscheint, prüfen Sie,
 
 ### Jetzt im Programm {#whats-on-now}
 
+Geben Sie in der Programmübersicht nach Uhrzeit das lokale Datum und die Uhrzeit ein. Wählen Sie alle Sender, Favoriten oder eine benannte Liste und dann „Sendungen anzeigen“. Jede Zeile nennt Sender, Titel, Beginn und Ende. Für die gewählte Sendung können Sie eine Aufnahme oder Erinnerung einrichten.
+
 Datei > Jetzt im Programm (Ctrl+W) listet jede Sendung, die gerade über alle Sender läuft, in der Form „Sendung - Sender“.
 
 - Tippen von Buchstaben springt zur ersten Sendung, die damit beginnt.
@@ -172,6 +180,8 @@ Datei > Jetzt im Programm (Ctrl+W) listet jede Sendung, die gerade über alle Se
 - Aufnahme planen, oder das Menü der Sendung, plant ihre Aufnahme.
 - Escape schließt das Fenster.
 
+Wählen Sie im zeitbezogenen Programmführer eine Sendung und dann Sendungsdetails. Sie können Beschreibung, Folgentitel und Folgennummer lesen, sofern diese vorliegen. Escape führt zur ausgewählten Zeile zurück.
+
 ### Senderzeitschrift (EPG anzeigen) {#channel-epg}
 
 EPG anzeigen…, im Menü eines Senders, listet die Sendungen dieses Senders von der laufenden bis so weit, wie die Zeitschrift reicht. Die laufende Sendung steht zuerst.
@@ -179,6 +189,12 @@ EPG anzeigen…, im Menü eines Senders, listet die Sendungen dieses Senders von
 - Tab wechselt zwischen der Liste und der Beschreibung der markierten Sendung.
 - Die Anwendungstaste oder Shift+F10 auf einer Sendung bietet Aufnahme planen an.
 - Escape schließt das Fenster.
+
+Eine Programmerinnerung bietet In 5 Minuten erneut erinnern sowie vor Sendungsbeginn Bei Sendungsbeginn erinnern. Die Verschiebung wird gespeichert und übersteht einen Neustart; sie muss vor Sendungsende liegen. Schließen bestätigt die Meldung. Die Anwendung muss laufen; Erinnerungen wecken den Computer nicht.
+
+In Kalender exportieren im Kontextmenü einer Sendung oder bei einer ausgewählten Erinnerung speichert eine .ics-Datei. Sie enthält Titel, Sender sowie Beginn und Ende in UTC, damit der Kalender seine eigene Ortszeit anzeigen kann. Der Export plant weder eine Aufnahme noch ein Aufwecken und startet keine Wiedergabe.
+
+Unter Programmerinnerungen lassen sich mit „Programmänderungen prüfen“ alte und neue Sendezeiten vergleichen. Bestätigen Sie die gewünschte Änderung. Bei einer verschobenen Erinnerung können Sie deren Abstand zum neuen Beginn beibehalten oder die übliche Vorlaufzeit verwenden. Das Kontrollkästchen aktiviert Hinweise nach Programmaktualisierungen.
 
 ## Nachholen {#catch-up}
 
@@ -235,6 +251,8 @@ Stummschaltung ein/aus schaltet nur den integrierten Player stumm; Wiedergabe un
 
 Im Wiedergabemenü des integrierten Players speichert Benanntes Lesezeichen hinzufügen die aktuelle Position in Abrufmedien oder lokalen Aufnahmen. Die Wiedergabe muss suchbar und ihre Dauer bekannt sein. Benannte Lesezeichen zeigt die Einträge des aktuellen Inhalts: Eingabe oder Zum Lesezeichen springen wechselt zur Position; Umbenennen und Löschen bearbeiten den gewählten Eintrag. Namen müssen innerhalb eines Inhalts eindeutig sein. Insgesamt sind bis zu 1000 Lesezeichen möglich, unabhängig von der automatischen Fortsetzungsposition.
 
+Bei aktivem lokalem Puffer speichert Wiedergabe > Die letzten Minuten speichern einen Ausschnitt als neue MPEG-TS-Datei. Geben Sie die Dauer in Sekunden und einen neuen Dateinamen an. Der Ausschnitt beginnt am Anfang eines vollständigen Segments und dadurch gegebenenfalls etwas früher. Sie können den Export abbrechen.
+
 ### Tonspuren {#audio-tracks}
 
 Sender können mehrere Tonspuren mitführen, etwa andere Sprachen oder Audiodeskription. Drücken Sie A für die nächste Spur, benutzen Sie Wiedergabe > Audiospur, oder Tab zu Tonspur wählen, die immer die laufende Spur nennt.
@@ -243,9 +261,18 @@ Eine gewählte Spur wird pro Sender gemerkt und kommt beim nächsten Mal wieder.
 
 ### Untertitel vorlesen {#subtitle-speech}
 
+Wählen Sie beim Abspielen einer lokalen MKV-Aufnahme im Menü **Wiedergabe** die Option **Eingebettete Untertitelspur vorlesen** und die gewünschte Sprache. Bei eingeschaltetem Vorlesen erklingt der Text synchron zur Aufnahme. Der aktuelle und der vorherige Untertitel lassen sich auch einzeln vorlesen. Bildbasierte Spuren sind gekennzeichnet. Ein Wechsel der Untertitelquelle oder das Beenden der Wiedergabe beendet das Vorlesen dieser Spur.
+
 Untertiteltext erscheint im Video, wenn der Stream ihn liefert. Wiedergabe > Untertiteldatei laden akzeptiert eine externe Untertiteldatei. Schalten Sie Wiedergabe > Untertitel vorlesen (Umschalt+S) ein, dann liest die ausgewählte Stimme jeden Untertitel einer geladenen SRT, ASS, SSA- oder WebVTT-Datei vor, sobald er erscheint, auch bei ausgeblendetem Player-Fenster. Der aktuelle Untertitel steht außerdem als Text am Ende der Player-Steuerelemente. Im integrierten Player können Untertitel aus dem Stream selbst noch nicht vorgelesen werden.
 
 Wiedergabe > Aktuellen Untertitel vorlesen (C) liest den Untertitel auf dem Bildschirm vor, oder den zuletzt angezeigten, wenn gerade keiner zu sehen ist. Wiedergabe > Vorheriger Untertitel (Bild auf) und Nächster Untertitel (Bild ab) bewegen sich durch die bereits angezeigten Untertitel, sodass Sie eine verpasste Zeile noch einmal hören. Sie lesen nie der Wiedergabe voraus und funktionieren, egal ob Untertitel vorlesen ein- oder ausgeschaltet ist. Unter Windows lässt sich die Anwendungsstimme unter Optionen > Untertitelsprache > Sprechgeschwindigkeit der Anwendungsstimme… von -10 bis 10 einstellen; 0 ist normal. Wiedergabegeschwindigkeit und Screenreader bleiben unverändert.
+
+Wiedergabe > Untertitelzeitversatz (Strg+Umschalt+T) verschiebt Untertitel um höchstens zehn Minuten in beide Richtungen. Die Eingabe erfolgt in Millisekunden mit 500-ms-Schritten; positive Werte verzögern Anzeige und Vorlesen von Untertiteldateien. Zurücksetzen stellt null ein, Abbrechen behält den bisherigen Wert. Neue Medien setzen die Anpassung zurück. Wiedergabe- und Screenreader-Geschwindigkeit bleiben unverändert.
+
+Bei einer lokalen Aufnahme können Sie im Wiedergabemenü den gesamten Text einer geladenen Untertiteldatei oder eingebetteten Textspur durchsuchen. Geben Sie den Suchtext ein und springen Sie mit Eingabe zum ausgewählten Treffer. Die Wiedergabegeschwindigkeit lässt sich zwischen 0,75× und 2× einstellen. Mit „Normale Geschwindigkeit“ kehren Sie zu 1× zurück.
+
+Im Menü Wiedergabe exportiert **Untertiteltranskript speichern** die geladene Textspur mit Zeitmarken. Markieren Sie in den Suchergebnissen einzelne Zeilen und wählen Sie **Ausgewählte Untertitel speichern**. Wählen Sie zum Springen eine einzige Zeile und drücken Sie die Eingabetaste.
+
 ### Audioausgabegerät {#audio-output-device}
 
 Wiedergabe > Audioausgabegerät… (D) wählt die Lautsprecher oder Kopfhörer, die der Player benutzt, etwa um TV-Ton von Ihrem Screenreader fernzuhalten. Systemstandard folgt dem Windows-Standardgerät. Die Wahl wird gemerkt.
@@ -279,6 +306,10 @@ Aufnahmen folgen derselben Wahl. Eine reine Audioaufnahme behält die eine Spur,
 
 ## Aufnahmen {#recordings}
 
+Markieren Sie in der Aufnahmebibliothek eine oder mehrere Aufnahmen und fügen Sie sie der Wiedergabewarteschlange hinzu. Öffnen Sie die Warteschlange, um die Reihenfolge zu prüfen. Mit Strg+Pfeil nach oben oder unten verschieben Sie einen Eintrag, mit Entf entfernen Sie ihn. Jede Aufnahme beginnt am Anfang. Stopp im Player hält die Folge sofort an. Sie können auch nach der aktuellen Aufnahme anhalten. Bei einer fehlenden, geänderten oder noch laufenden Aufnahme hält die Warteschlange an. Unter **Wiedergabe > Kapitel der Aufnahme** können Sie ein Kapitel anhand von Titel und Startzeit auswählen und mit Eingabe anspringen.
+
+Wählen Sie in der Aufnahmebibliothek eine Datei und öffnen Sie die Zeitpunkte der Aufnahmeprobleme. Drücken Sie auf einer Meldung die Eingabetaste, um den internen Player an dieser Stelle zu starten. Geschätzte Zeitpunkte sind gekennzeichnet. Ein zugehöriges Aufnahmeprotokoll ist erforderlich.
+
 Das Programm kann jeden Sender in eine Datei aufnehmen, während Sie etwas anderes ansehen oder gar nichts läuft.
 
 - Aufnahmen > Aufnahme starten (Ctrl+Shift+R) nimmt den markierten Sender auf. Noch einmal gedrückt, stoppt sie.
@@ -290,7 +321,7 @@ Das Programm kann jeden Sender in eine Datei aufnehmen, während Sie etwas ander
 
 Das Aufnehmen des laufenden Programms im integrierten Player benutzt dieselbe Verbindung zum Anbieter und funktioniert daher auch bei Konten, die nur einen Stream zurzeit erlauben.
 
-Das Stoppen einer Aufnahme kann einen Moment dauern, bis ihre Datei fertiggestellt ist. Beim Beenden des Programms werden noch laufende Aufnahmen ebenfalls gestoppt; das Programm gibt ihnen vorher eine kurze Frist, um ihre Dateien fertigzustellen.
+Beim Stoppen einer Aufnahme oder beim Beenden erhält die Aufnahme Zeit, um die Datei fertig zu schreiben. Die Frist hängt von der Datei und dem Aufnahmeformat ab.
 
 Aufnahmen > Speicherplatzüberwachung für Aufnahmen prüft den freien Speicherplatz während der Aufnahme alle fünf Sekunden. Die Warnung ist standardmäßig unter 1024 MiB aktiviert. Das automatische Beenden ist zunächst ausgeschaltet. Aktivieren Sie es und legen Sie einen Schwellenwert fest, zunächst 256 MiB, damit Dateien vor dem vollständigen Füllen des Laufwerks kontrolliert abgeschlossen werden. Der Warnschwellenwert darf nicht niedriger liegen. Aufnahmen auf demselben Laufwerk erhalten eine gemeinsame Warnung; bei aktiviertem Beenden werden alle betroffenen Aufnahmen gestoppt. Die Prüfung reserviert keinen Speicherplatz und garantiert keinen erfolgreichen Dateiabschluss auf einem vollen oder getrennten Laufwerk.
 
@@ -300,16 +331,26 @@ Suchen Sie nach Titel, Sender oder Datum. Wiedergeben / Fortsetzen öffnet die D
 
 In den Aufnahme-Papierkorb verschieben verschiebt die Datei in den Papierkorb der Anwendung innerhalb ihres Aufnahmeordners und gibt keinen Speicherplatz frei. Gelöschte Aufnahmen anzeigen zeigt diese Dateien. Aufnahme wiederherstellen bringt sie ohne Überschreiben vorhandener Dateien in den ursprünglichen Ordner zurück. Aufnahmedatei löschen entfernt sie in dieser Ansicht nach Bestätigung endgültig. Das Löschen eines Eintrags aus Geplante Aufnahmen löscht die Mediendatei nicht.
 
+Alle Aufnahmeordner zeigt die eingerichteten Ordner gemeinsam. Filtern Sie nach Status und sortieren Sie nach Datum, Titel, Dauer oder Dateigröße; Absteigend kehrt die Reihenfolge um. Strg+A markiert alle sichtbaren Zeilen; Anzahl und Gesamtgröße erscheinen. Papierkorb, endgültiges Löschen und Wiederherstellen unterstützen Mehrfachauswahl. Wiedergabe und Umbenennen benötigen eine Aufnahme. Scannen und Filtern laufen im Hintergrund; bestätigte Dateiaktionen werden beim Schließen fortgesetzt.
+
+Aufnahmebibliothek > Liste als CSV exportieren speichert die aktuell gefilterte und sortierte Liste mit Titel, Sender, Datum, Dauer, Status und Größe. Dateipfade und Stream-URLs sind ausgeschlossen; Formelpräfixe in Text werden geschützt. Beim Schließen merkt sich die Bibliothek Ordner, Suche, Statusfilter und Sortierung. Gelöschte Aufnahmen ist beim erneuten Öffnen immer ausgeschaltet. Exporte erfolgen nur auf Anforderung, ohne Medien erneut einzulesen.
+
+Im Warteschlangeneditor speichert **Warteschlange speichern** die verbleibenden Aufnahmen in ihrer Reihenfolge. Laden oder löschen Sie eine gespeicherte Warteschlange im selben Fenster. Beim Abspielen werden die Dateien einzeln geprüft. Unter **Aufnahmebenachrichtigungen** können Sie erfolgreiche Starts und Abschlüsse als Dialog, Ansage oder nur im Verlauf erhalten. Für einen Ausschnitt setzen Sie in einer lokalen Aufnahme ein benanntes Lesezeichen. Wählen Sie **Aufnahmeausschnitt speichern** im Menü Wiedergabe und die beiden Grenzen. Bild und Ton werden im Hintergrund in einer neuen MKV-Datei gespeichert.
+
 ### Aufnahmeformat {#recording-formats}
 
 Aufnahmen > Aufnahmeformat wählt, wie Aufnahmen gespeichert werden:
 
 - Anbieterqualität (Kopie, MKV): der Stream genau wie ausgestrahlt, mit allen Audio- und Untertitel-Spuren. Behält alles, was der Anbieter sendet.
-- Anbieterqualität (Kopie, MP4): dasselbe Bild und derselbe Ton in einer MP4-Datei, die mehr Geräte abspielen, ohne Untertitel und Videotext.
+- MP4 kopiert das Originalvideo und kodiert alle Tonspuren mit einer Zielbitrate von je 192 kbit/s als AAC. Untertitel und Teletext entfallen. MKA übernimmt alle Tonspuren in ihrer Originalkodierung.
 - x264-Neucodierung (MKV oder MP4): eine kleinere, neu kodierte Datei. Braucht viel mehr Prozessorzeit.
 - Nur Audio (MP3 V0, FLAC, WAV, AAC M4A oder Opus): nur der Ton, nützlich für Radio.
 
 ### Geplante Aufnahmen {#scheduled-recordings}
+
+In den geplanten Aufnahmen prüft **Programmänderungen prüfen** die Sendungen auf demselben Kanal bis zu sechs Stunden vor und nach der ursprünglichen Startzeit. Vergleichen Sie die Zeiten, den Vor- und Nachlauf sowie mögliche Konflikte, bevor Sie eine Änderung bestätigen. Manuelle und nach Uhrzeit wiederkehrende Aufnahmen behalten ihre Zeiten. Benachrichtigungen nach einer Aktualisierung des Programmführers lassen sich hier einschalten. Die Suche nach einer anderen Ausstrahlung bietet auch denselben Termin aus einer anderen Quelle an und zeigt bei einem festgelegten Kontolimit den Bedarf und die erlaubte Zahl der Verbindungen.
+
+Bei einer anstehenden wiederkehrenden Aufnahme wählen Sie im Kontextmenü „Diesen Termin überspringen“. Nach der Bestätigung erscheint der nächste Termin. Eine verpasste, fehlgeschlagene oder unvollständige Aufnahme können Sie aus dem Senderarchiv als separate Datei nachholen, sofern die Sendung noch verfügbar und eine Aufnahmeverbindung frei ist.
 
 Um eine künftige Sendung aufzunehmen, wählen Sie Aufnahme planen auf einer Sendung in EPG anzeigen…, Jetzt im Programm oder einer Sendungszeile in den Suchtreffern. Aufnahme planen auf einem Sender öffnet seine Zeitschrift, damit Sie zuerst die Sendung wählen.
 
@@ -335,9 +376,21 @@ Unter Windows ist Aufnahmen > Automatischen Ruhezustand während der Aufnahme ve
 
 Für geplante Aufnahmen aufwecken (Windows) ist standardmäßig aus. Aktiviert fordert es einen Weckzeitgeber 60 Sekunden vor dem nächsten Aufnahmestart einschließlich Vorlauf an. Die Anwendung muss geöffnet bleiben; Hardware und Windows-Energieeinstellungen müssen Weckzeitgeber unterstützen. Ein heruntergefahrener Computer wird nicht gestartet. Planänderungen und Stornierungen aktualisieren den Zeitgeber; beim Beenden wird er entfernt.
 
+Aufnahmekonflikte in Geplante Aufnahmen zeigt Überschneidungen des ausgewählten Eintrags einschließlich Vor- und Nachlauf. Die Details nennen Kanal, Kontoname und Aufnahmezeitraum. Zeiten bearbeiten öffnet den vorhandenen Editor. Die Konfliktbestätigung bietet diese Details und Trotzdem planen. Bei bekanntem Aufnahmebudget wird nur dasselbe Konto verglichen; andernfalls werden zeitliche Überschneidungen ohne behauptetes Anbieterlimit gezeigt.
+
+Wählen Sie die Wiederholungstage unter Nach Zeit planen oder für eine einzelne ausstehende Aufnahme unter Geplante Aufnahmen > An ausgewählten Wochentagen wiederholen. Serienregeln sind ausgeschlossen. Ohne Auswahl erfolgt eine einmalige Aufnahme; bei einer neuen Aufnahme muss der erste Start auf einen gewählten Tag fallen. Weitere Termine behalten die lokalen Sendezeiten einschließlich Mitternachtswechsel und Vor-/Nachlauf. Bei der Zeitumstellung nicht existierende Zeitfenster werden übersprungen. Die Anwendung muss geöffnet bleiben; Verbindungslimits gelten weiterhin.
+
+Wählen Sie im Kontextmenü einer geplanten Aufnahme oder im Konfliktdialog Weitere Ausstrahlung suchen. Die Suche umfasst 14 Tage. Eine übereinstimmende Folgennummer kennzeichnet dieselbe Folge, ein übereinstimmender Titel eine mögliche Wiederholung. Prüfen Sie Termin und Konflikte und bestätigen Sie die Änderung. Weitere Termine bleiben erhalten.
+
+Im Kontextmenü der geplanten Aufnahmen können Sie eine Aufnahme- oder Serienregel für einen Zeitraum pausieren. Beide angegebenen Tage zählen mit. Danach wird bei der nächsten passenden Sendung wieder aufgenommen. Die Pause lässt sich vorzeitig aufheben. Mehrere ausgewählte künftige Aufnahmen können mit Vor- und Nachlauf in eine einzige .ics-Datei exportiert werden. Beim regulären Beenden fragt die Anwendung vor dem Stoppen einer Aufnahme nach und schließt die Dateien ab. Vor der Bestätigung werden der erste ausgesetzte und der nächste Aufnahmetermin nach der Pause angezeigt, sofern sie bekannt sind.
+
+Drücken Sie in Geplante Aufnahmen Strg+F, um nach Titel oder Sender zu filtern. Wählen Sie in der Ansicht entweder die nächsten sieben Tage, fehlgeschlagene und unvollständige Aufnahmen oder pausierte Regeln. Löschen Sie den Suchtext und wählen Sie Alle, um alles anzuzeigen.
+
 ### Zeitpuffer für Aufnahmen {#schedule-padding}
 
 Sendungen beginnen und enden selten genau auf die Minute. Aufnahmen > Zeitpuffer für Aufnahmen… legt fest, wie viele Minuten vor einer Sendung eine geplante Aufnahme beginnt und wie viele Minuten nach ihrem Ende sie weiterläuft. Manuelle Aufnahmen sind nicht betroffen. Nachholen-Downloads verwenden dieselben Minuten: Das beim Anbieter angeforderte Archivfenster wird um sie erweitert, wann immer der Anbieter es liefern kann, und der Download wird wiederholt, wenn die Datei kürzer als die Sendung ankommt.
+
+Wählen Sie im Kontextmenü einer geplanten Aufnahme Vor- und Nachlauf für diese Aufnahme. Die Programmzeiten bleiben erhalten. Bei wiederkehrenden Aufnahmen können Sie die Änderung auch für künftige Termine übernehmen.
 
 ### Herunterfahren nach Aufnahmen {#shutdown-after-recordings}
 
@@ -465,9 +518,13 @@ Fragen, Fehlerberichte und Release-Neuigkeiten:
 - Die SerrebiProjects-Telegrammgruppe: https://t.me/SerrebiProjects
 - Fehlerberichte und Vorschläge auf GitHub: https://github.com/serrebidev/Accessible-IPTV-Client/issues
 
-Hilfe > Über… zeigt die laufende Version und verlinkt beides. Bei einem Problem liefert Hilfe > Protokoll und Debug-Informationen kopieren die nötigen Einzelheiten.
+Hilfe > Über… zeigt die laufende Version und verlinkt beides. Bei einem Problem liefert Hilfe > Protokoll und Debug-Informationen kopieren die nötigen Einzelheiten. Hilfe > Problem auf GitHub melden fragt nach Titel und Beschreibung und öffnet dann die GitHub-Seite für ein neues Issue mit beidem und Ihrer Version; melden Sie sich an und drücken Sie „Create“.
+
+Kann der Browser den Bericht nicht öffnen, wählen Sie „Erneut versuchen“ oder kopieren Sie Titel und Beschreibung mit „Bericht kopieren“.
 
 ## Persönliche Werkzeuge {#personal-tools}
+
+Wählen Sie in einer benannten Favoritenliste einen fehlenden Kanal und „Fehlenden Kanal neu zuordnen“. Suchen Sie den Ersatzkanal und bestätigen Sie die Auswahl. Der Listenplatz bleibt erhalten.
 
 Lassen Sie die Anwendung für geplante Aufnahmen, Erinnerungen und Suchmeldungen geöffnet. Erinnerungen und Suchmeldungen wecken keinen schlafenden Computer. Geplante Aufnahmen können unter Windows einen Weckzeitgeber anfordern, wenn die unter Geplante Aufnahmen beschriebene Option aktiviert ist.
 
@@ -478,3 +535,5 @@ Lassen Sie die Anwendung für geplante Aufnahmen, Erinnerungen und Suchmeldungen
 - Der verschlüsselte Einstellungsexport enthält auch Aufnahmepläne, Erinnerungen und Suchverlauf, jedoch keine Mediendateien. Der Import zeigt Ersetzungszahlen und schließt die App; öffnen Sie sie erneut. Beenden Sie zuvor Aufnahmen und Downloads. Vergangene oder zuvor laufende Aufnahmen starten nicht neu. Ältere Sicherungen ersetzen nur Einstellungen und behalten lokale Pläne und Erinnerungen.
 
 Ansicht > Benachrichtigungsverlauf hält die letzten 200 eingereihten Benachrichtigungen der aktuellen Sitzung bereit. Wählen Sie einen Eintrag für Details; Aktualisieren erneuert die Liste, Details kopieren kopiert den Text. Erkennbare Zugangsdaten in URLs und entsprechenden Textzeilen werden im Verlauf und beim Kopieren verdeckt. Beliebige Nachrichten können trotzdem private Angaben enthalten. Verlauf löschen verlangt Bestätigung. Beim Beenden geht der Verlauf verloren; vorhandene Protokolldateien bleiben unverändert.
+
+Das Speichern von Erinnerungen und Suchverläufen sowie Verschlüsselung und Dateizugriffe bei Sicherungen laufen im Hintergrund. Fehlgeschlagene Schreibvorgänge erhalten die alten Daten. Ungültige Erinnerungs- oder Aufnahmestatus-Einträge werden erst nach Sicherung der Originaldatei übersprungen; schlägt die Sicherung fehl, werden Änderungen gesperrt. Aufnahmeindizes haben eine gemeinsame Lese-/Schreibgrößenbegrenzung; übergroße Ersatzdateien überschreiben den bisherigen Index nicht.

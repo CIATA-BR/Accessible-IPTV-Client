@@ -189,6 +189,11 @@ def build_release_notes(commits):
     translate it through the same catalogues.
     """
     sections = summarize_commits(commits)
+    localization = re.compile(
+        r"^Polish Hungarian localization: (?:docs/help/hu\.md|docs/release-note-translations-[0-9]+\.json"
+        r"|locale/hu/LC_MESSAGES/(?:iptvclient|release_notes)\.po)(?: \(#[0-9]+\))?$", re.IGNORECASE)
+    polish = "Refine Hungarian menus, help and release notes"
+    sections["Other"] = [polish if localization.match(subject) else subject for subject in sections["Other"]]
     output = []
     seen = set()
     for key, label in notes_format.SECTIONS:
@@ -1151,6 +1156,11 @@ def main():
         update_version_file(next_version)
         update_changelog(next_version, release_notes)
         sync_translations()
+        # Hungarian is maintained separately. Report missing final bullets
+        # (including the merge suffix) without changing the release policy.
+        import check_hungarian_notes
+        for missing in check_hungarian_notes.problems():
+            print("Missing Hungarian release note:", missing)
         validate_ffmpeg_binary()
         clean_build_artifacts()
         run_pyinstaller()

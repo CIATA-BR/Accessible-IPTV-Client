@@ -41,3 +41,17 @@ grep it for the module, symbol or error you are about to touch.
 - A details screen must distinguish "the server said never" from "the server said nothing". An empty account payload printed "Expires: Never (no expiry date set)" beside "Status: not reported by the server", so an unknown line was reported as a lifetime one. Same rule for a numeric status: a raw digit is not a word, and "Status: 0" tells a screen-reader user nothing.
 - A delimiter in a joined key is a collision waiting for real data. Favourite keys joined channel fields with `|`, and a channel named `ITV|1` keyed the same as tvg-id `ITV` with name `1`, so starring one starred both and un-starring removed both. Escape each field before joining, and escape the escape character too.
 - The shortcut editing list must come from the canonical labels and effective bindings, not a second hand-maintained subset. Search the translated labels and current keys, preserving the existing validator. A copied diagnostic log is a sharing boundary: obvious credentials/URLs can be filtered on export without changing the original local log; a best-effort filter cannot guarantee removal of arbitrary unlabelled private text.
+
+- Read the selected guide description on demand into a named, read-only multiline control. Returning from the details dialog restores the same list position.
+- A reminder retry preserves the chosen absolute snooze time. Portable favourite-list previews retain an explicit unresolved choice even if a local identity already matches.
+
+- Exact numeric channel matches can span playlists. When more than one channel matches, give the user a keyboard-accessible choice and retain positional fallback for unnumbered channels.
+
+- wxGTK report lists deliver both a native row right-click event and a context-menu event. Use the native row index once for a mouse click and the context-menu event for keyboard invocation. Use the wx item-state flag to check membership in a multi-row selection, then clear that selection before changing to an unselected row.
+
+- In Xtream account reports, an omitted expiry field means the server did not report expiry. Preserve the existing no-expiry treatment when the server explicitly sends null, an empty string, or zero.
+- A saved-search worker owns the request until the GUI callback consumes it, even after the thread exits. Deliver valid committed matches before a queued refresh; the refresh can otherwise see them as already reported.
+
+- Linux rebuilds its popup menu on each opening. Drop stored references to its native recording and player items before destroying the menu. On GTK, cycling virtual-list focus can clear the selected row even if it stays focused. Restore the selection if wx dropped it during the announcement.
+
+- Guide search uses the loaded guide's language, including after an English fallback. Fold Turkish dotted and dotless I within their own pairs without changing text length so both search directions and the native selection use the original offsets.

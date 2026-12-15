@@ -147,6 +147,14 @@ def test_seek_clamps_and_confirms_actual_clock():
     assert pending.outcome(1, 10000, now=108) == "failed"
     assert pending.outcome(1, 30500, now=101) == "done"
     assert pending.outcome(2, 30000, now=101) == "stale"
+    restart = navigation.PendingSeek(1, 0, 100, 10000)
+    assert restart.outcome(1, -1, now=101) == "pending"
+    assert restart.outcome(1, -1, now=108) == "failed"
+    assert restart.outcome(1, 0, now=101) == "done"
+    forward = navigation.PendingSeek(1, 30000, 100, 29400)
+    assert forward.outcome(1, 29500, now=101) == "pending"
+    assert forward.outcome(1, 30100, now=101) == "done"
+    assert navigation.PendingSeek(1, 0, 100, 0).outcome(1, 0, now=101) == "done"
 
 
 def test_favourites_order_names_source_identity_and_missing_channels():
@@ -201,6 +209,25 @@ def test_saved_search_unicode_description_scope_and_disabled(tmp_path):
     assert searches.scan(path, [rule], [CHANNEL], now=NOW) == []
 
 
+def test_saved_search_matches_and_resolves_only_the_saved_favourite_variant(tmp_path):
+    path = epg(tmp_path)
+    alternative = dict(CHANNEL, url="https://example.invalid/alternative")
+    channels = [alternative, CHANNEL]
+    entry = favourites.selected_entry(CHANNEL, channels)
+    scoped = searches.new_rule("árvíztűrő", channels=[entry["key"]])
+    unrestricted = searches.new_rule("árvíztűrő")
+
+    limited, full = searches.scan(path, [scoped, unrestricted], channels, now=NOW)
+
+    match, = limited["matches"]
+    assert match["channel_keys"] == [entry["key"]]
+    assert [channel for _, channel in favourites.resolve(match["channel_entries"], channels)] == [CHANNEL]
+    assert favourites.resolve(match["channel_entries"], [alternative])[0][1] is None
+    unscoped, = full["matches"]
+    assert unscoped["channel_keys"] == [reminders.station_key(CHANNEL)]
+    assert searches.scan(path, [scoped], [alternative], now=NOW)[0]["matches"] == []
+
+
 def test_search_cancellation_timeout_and_readonly_missing_file(tmp_path):
     path = epg(tmp_path)
     with pytest.raises(searches.ScanCanceled):
@@ -249,10 +276,78 @@ def test_full_backup_encrypted_roundtrip_and_wrong_password(tmp_path, monkeypatc
         full_backup.import_bundle(path, "wrong")
 
 
+def test_full_backup_round_trips_a_legacy_numeric_recording_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    data = bundle()
+    data["jobs"][0]["id"] = 42
+    targets = {key: tmp_path / (key + ".json") for key in data}
+    schedule = targets["jobs"]
+    schedule.write_text(json.dumps({"version": 1, "jobs": data["jobs"]}), encoding="utf-8")
+
+    def load_scheduler():
+        return dvr.DVRScheduler(str(schedule), on_start=lambda _: None, on_stop=lambda _: None, clock=lambda: NOW)
+
+    data["jobs"] = load_scheduler().list_jobs()
+    path = tmp_path / "test.aiptv"
+    full_backup.export_bundle(path, data, "secret")
+    imported = full_backup.import_bundle(path, "secret")
+    full_backup.stage_restore(imported, targets)
+    assert full_backup.apply_pending(targets)
+    assert load_scheduler().get_job("42") == data["jobs"][0]
+
+
+def test_full_backup_rejects_mixed_ids_that_refer_to_the_same_recording():
+    data = bundle()
+    data["jobs"] = [dict(data["jobs"][0], id=42), dict(data["jobs"][0], id="42")]
+    with pytest.raises(ValueError, match="Backup settings are invalid"):
+        full_backup.validate(data)
+
+
+def test_active_reminder_limit_is_localized_and_preserves_existing_row(tmp_path, monkeypatch):
+    import i18n
+
+    data = bundle()
+    original, = data["reminders"]
+    channel = dict(CHANNEL, **{"playlist-id": "different", "url": "https://example.invalid/other"})
+    additional = reminders.build(channel, data["jobs"][0]["program"], now=NOW)
+    assert original["id"] != additional["id"]
+    store = reminders.ReminderStore(str(tmp_path / "reminders.json"))
+    monkeypatch.setattr(reminders, "MAX_REMINDERS", 1)
+    language = i18n.get_language()
+    i18n.set_language("hu")
+    try:
+        store.add(original)
+        with pytest.raises(ValueError, match="Egyszerre legfeljebb 1 emlékeztető lehet aktív"):
+            store.add(additional)
+        assert store.list() == [original]
+    finally:
+        i18n.set_language(language)
+
+
 def test_legacy_backup_does_not_replace_sidecars(tmp_path):
     path = str(tmp_path / "old.aiptv")
     settings_backup.export_settings(path, bundle()["config"], "secret")
     assert full_backup.import_bundle(path, "secret") == {"config": bundle()["config"]}
+
+
+def test_restore_measures_unicode_backup_in_utf8_bytes(tmp_path, monkeypatch):
+    source = tmp_path / "test.aiptv"
+    targets = {"config": tmp_path / "config.json", "jobs": tmp_path / "jobs.json"}
+    data = {"config": {"playlists": [{"name": "ő" * 1000}], "epgs": []}}
+    monkeypatch.setattr(full_backup, "LIMIT", 4096)
+    full_backup.export_bundle(source, data, "secret")
+    imported = full_backup.import_bundle(source, "secret")
+
+    full_backup.stage_restore(imported, targets)
+    pending = full_backup.pending_path(targets)
+    size = os.path.getsize(pending)
+    monkeypatch.setattr(full_backup, "LIMIT", size - 1)
+    different = {"config": {"playlists": [{"name": "ű" * 1000}], "epgs": []}}
+    with pytest.raises(ValueError, match="too large"):
+        full_backup.stage_restore(different, targets)
+    monkeypatch.setattr(full_backup, "LIMIT", size)
+    assert full_backup.apply_pending(targets)
+    assert json.loads(targets["config"].read_text(encoding="utf-8")) == data["config"]
 
 
 def test_restored_jobs_do_not_resurrect_or_start_partway_through():
@@ -285,6 +380,60 @@ def test_restore_interruption_is_completed_before_next_startup(tmp_path, monkeyp
     assert not full_backup.apply_pending(targets)
     assert json.loads(open(targets["jobs"], encoding="utf-8").read())["jobs"][0]["id"] == data["jobs"][0]["id"]
     assert json.loads(open(targets["reminders"], encoding="utf-8").read())["version"] == 1
+
+
+def test_published_restore_remains_accepted_if_directory_sync_fails(tmp_path, monkeypatch, caplog):
+    targets = {"config": str(tmp_path / "config.json"), "jobs": str(tmp_path / "jobs.json")}
+    current = {"playlists": ["current.m3u"], "epgs": []}
+    restored = {"playlists": ["restored.m3u"], "epgs": []}
+    (tmp_path / "config.json").write_text(json.dumps(current))
+    pending = full_backup.pending_path(targets)
+
+    def failed_sync(_directory):
+        raise OSError("directory sync failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(full_backup, "sync_directory", failed_sync)
+        full_backup.stage_restore({"config": restored}, targets)
+    assert "Could not sync directory" in caplog.text
+    assert full_backup.read_json(pending) == {"config": restored}
+    assert full_backup.read_json(targets["config"]) == current
+
+    # Writes to the destination still require a sync. Only the final
+    # journal-removal sync is after the restore has finished.
+    sync_directory = full_backup.sync_directory
+    def fail_after_removal(directory):
+        if not os.path.exists(pending):
+            failed_sync(directory)
+        sync_directory(directory)
+
+    monkeypatch.setattr(full_backup, "sync_directory", fail_after_removal)
+    assert full_backup.apply_pending(targets)
+    assert full_backup.read_json(targets["config"]) == restored
+    assert not full_backup.apply_pending(targets)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_restore_publication_failure_never_queues_the_new_backup(tmp_path, monkeypatch, existing):
+    targets = {"config": str(tmp_path / "config.json"), "jobs": str(tmp_path / "jobs.json")}
+    previous = {"config": {"playlists": ["previous.m3u"], "epgs": []}}
+    if existing:
+        full_backup.stage_restore(previous, targets)
+    pending = full_backup.pending_path(targets)
+
+    def fail_replace(_source, _target):
+        raise OSError("replace failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(full_backup.os, "replace", fail_replace)
+        with pytest.raises(OSError, match="replace failed"):
+            full_backup.stage_restore({"config": {"playlists": ["new.m3u"], "epgs": []}}, targets)
+    assert full_backup.apply_pending(targets) is existing
+    if existing:
+        assert full_backup.read_json(targets["config"]) == previous["config"]
+    else:
+        assert not os.path.exists(pending)
+        assert not os.path.exists(targets["config"])
 
 
 @pytest.mark.parametrize("change", [lambda d: d.update(unexpected="/etc/file"),

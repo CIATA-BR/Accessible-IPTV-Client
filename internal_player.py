@@ -18,7 +18,7 @@ import wx
 import catchup_direct
 from http_headers import normalize_header_name, split_stream_modifiers
 from i18n import gettext as _
-from modal_guard import message_box
+from modal_guard import message_box, show_modal
 import user_guide
 import shortcuts
 from playback_timer import PlaybackTimer
@@ -245,7 +245,7 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         self._subtitle_file_track = None
         self._subtitle_prior_track_ids = set()
         self._subtitle_last_time = None
-        self._subtitle_cues: List[subtitle_cues.Cue] = []
+        self._subtitle_cues: Sequence[subtitle_cues.Cue] = []
         self._cue_index: Optional[int] = None
         # The cue most recently shown, and where Previous/Next Subtitle review stands.
         self._last_cue_index: Optional[int] = None
@@ -277,7 +277,7 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         self._vlc_ops = ThreadPoolExecutor(max_workers=1, thread_name_prefix="VLCControl")
         self._vlc_switch = None
         self._fullscreen = False
-        self._volume_value = 80
+        self._volume_value = 100
         self._muted = False
         self._volume_context = ""
         self._volume_remember = None
@@ -288,6 +288,7 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         self._volume_last_dir = 0
         self._manual_stop = False
         self._gave_up = False
+        self._vlc_stop = None
         self._pending_restart = False
         self._pending_xtream_refresh = False
         self._reconnect_attempts = 0
@@ -424,13 +425,6 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
             raise InternalPlayerUnavailableError(_("Could not create libVLC media player object."))
         self._apply_audio_output_device()
 
-        try:
-            current = self.player.audio_get_volume()
-            if current >= 0:
-                self._volume_value = current
-        except Exception:
-            LOG.debug("InternalPlayerFrame.__init__: ignored exception", exc_info=True)
-
         panel = wx.Panel(self)
         panel.SetBackgroundColour(wx.BLACK)
         main_sizer = wx.BoxSizer(wx.VERTICAL)
@@ -487,7 +481,9 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
             self.controls_panel,
             value=self._volume_value,
             minValue=0,
-            maxValue=100,
+            # libVLC's percent scale runs to 200: quiet streams can be
+            # boosted past 100, VLC-style.
+            maxValue=200,
             style=wx.SL_HORIZONTAL,
         )
         self.volume_slider.SetName(_("Volume Control"))
@@ -571,6 +567,7 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         self.Bind(wx.EVT_MENU, lambda event: session_tools_ui.show_bookmarks(self), m_bookmarks)
         m_buffer = playback_menu.Append(wx.ID_ANY, _("Local Live Buffer..."))
         m_rewind = playback_menu.Append(wx.ID_ANY, _("Rewind Live TV..."))
+        m_save_clip = playback_menu.Append(wx.ID_ANY, _("Save Recent Broadcast..."))
         m_live = playback_menu.Append(wx.ID_ANY, _("Return to Live"))
         self.play_pause_menu_item = m_play_pause
         self.stop_menu_item = m_stop
@@ -585,6 +582,8 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         self._subtitle_menu_map: Dict[int, int] = {}
         subtitle_item = playback_menu.AppendSubMenu(self.subtitle_menu, self._shortcut_label(_("Subtitles"), "subtitles"))
         m_load_subtitle = playback_menu.Append(wx.ID_ANY, _("Load Subtitle File..."))
+        embedded = playback_menu.Append(wx.ID_ANY, _("Read Embedded Subtitle Track..."))
+        self.Bind(wx.EVT_MENU, self._read_embedded_track, embedded)
         self.speak_subtitles_item = playback_menu.AppendCheckItem(
             wx.ID_ANY, self._shortcut_label(_("Speak Subtitles"), "speak_subtitles"))
         self.speak_subtitles_item.Check(self._speak_subtitles)
@@ -608,6 +607,7 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         self.Bind(wx.EVT_MENU, self._configure_sleep_timer, m_sleep)
         self.Bind(wx.EVT_MENU, lambda evt: self.GetParent()._configure_live_buffer(), m_buffer)
         self.Bind(wx.EVT_MENU, lambda evt: self.GetParent()._seek_live_buffer(), m_rewind)
+        self.Bind(wx.EVT_MENU, lambda evt: self.GetParent()._save_recent_broadcast(), m_save_clip)
         self.Bind(wx.EVT_MENU, lambda evt: self.GetParent()._return_live_buffer(), m_live)
         self.Bind(wx.EVT_MENU, self._on_record, self.record_menu_item)
         self.Bind(wx.EVT_MENU, self._on_audio_device_menu, m_audio_device)
@@ -627,14 +627,16 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         self.SetMenuBar(menu_bar)
         # F1 on an open Playback menu item opens the guide section about it.
         user_guide.set_menu_help(self, playback_menu, "built-in-player")
+        for item, topic in getattr(self, '_navigation_help_items', ()):
+            user_guide.set_menu_help(self, item, topic)
         user_guide.set_menu_help(self, audio_track_item, "audio-tracks")
         user_guide.set_menu_help(self, subtitle_item, "built-in-player")
-        for item in (m_load_subtitle, self.speak_subtitles_item,
+        for item in (m_load_subtitle, embedded, self.speak_subtitles_item,
                      m_read_subtitle, m_previous_subtitle, m_next_subtitle):
             user_guide.set_menu_help(self, item, "subtitle-speech")
         user_guide.set_menu_help(self, m_audio_device, "audio-output-device")
         user_guide.set_menu_help(self, m_sleep, "built-in-player")
-        for item in (m_buffer, m_rewind, m_live):
+        for item in (m_buffer, m_rewind, m_live, m_save_clip):
             user_guide.set_menu_help(self, item, "built-in-player")
         user_guide.set_menu_help(self, self.record_menu_item, "recordings")
         user_guide.set_menu_help(self, m_cast, "casting")
@@ -749,7 +751,9 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
             raise InternalPlayerUnavailableError(_("Player window has been destroyed."))
         if not url:
             raise InternalPlayerUnavailableError(_("No stream URL provided."))
+        requested = None
         if not _retry and getattr(self, "_resume_prepared", None) is not None:
+            requested = getattr(self, "_explicit_recording_start_ms", None)
             self._resume_key, self._resume_start_ms, self._resume_metadata = self._resume_prepared
             self._resume_store = getattr(self, "_resume_prepared_store", "playback_bookmarks")
             self._resume_prepared = None
@@ -758,6 +762,12 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         # Armed first: resolving the new stream can take a while, and a switch
         # already queued must see that it has been replaced.
         self._vlc_generation = generation = getattr(self, "_vlc_generation", 0) + 1
+        if not _retry:
+            self._explicit_recording_start_ms = None
+            self._recording_seek_when_ready = ((generation, requested, time.monotonic() + 30)
+                                               if requested is not None and requested > 0 else None)
+            self._subtitle_timing_ms = 0
+        self._subtitle_timing_pending = True
 
         if _retry:
             self._manual_stop = False
@@ -841,6 +851,9 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         self._last_bitrate_mbps = bitrate
 
         media = self.instance.media_new(playback_url)
+        reset_recording_rate = (not _retry or stream_kind == 'live') and getattr(self, '_local_playback_rate', 1.0) != 1.0
+        if reset_recording_rate:
+            media.add_option(':rate=1.0')
         resume_ms = getattr(self, "_resume_start_ms", 0)
         if resume_ms and self._current_stream_kind == "vod":
             media.add_option(":start-time={:.3f}".format(resume_ms / 1000))
@@ -887,9 +900,17 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
                 time.sleep(0.1)
             try:
                 player.set_media(media)
+                if reset_recording_rate:
+                    self._reset_recording_speed()
                 self._apply_audio_output_device()
-                player.play()
+                result = player.play()
+                if result == -1:
+                    raise RuntimeError(_("Playback Error"))
             except Exception as err:
+                queue = getattr(self, "_recording_queue", None)
+                ticket = getattr(self, "_recording_queue_ticket", None)
+                if ticket is not None and queue is not None:
+                    wx.CallAfter(InternalPlayerFrame._fail_queued_recording, self, queue, generation, ticket, str(err))
                 LOG.error("Could not start playback: %s", err)
                 wx.CallAfter(self._update_status_label,
                              _("Could not start playback: {error}").format(error=err), priority=1)
@@ -913,14 +934,20 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         if getattr(self, "_resume_config", None) is not None:
             self._save_resume_checkpoint(force=True)
         manual_stop = manual or (_evt is not None)
+        cancel_request = getattr(self, '_cancel_requested_stream', None)
+        if manual_stop and cancel_request is not None:
+            cancel_request()
         cancel = getattr(self, '_cancel_sleep_timer', None)
         if manual_stop and callable(cancel) and not getattr(self, '_buffer_transition', False):
             cancel()
         close_buffer = getattr(self, '_on_buffer_stop', None)
         if manual_stop and callable(close_buffer) and not getattr(self, '_buffer_transition', False):
             close_buffer()
+        queue = getattr(self, "_recording_queue", None)
+        if manual_stop and queue is not None and queue.playing:
+            queue.stop()
         if manual_stop and self._gave_up:
-            return None
+            return self._vlc_stop
         if manual_stop:
             self._manual_stop = True
             self._reconnect_attempts = 0
@@ -931,7 +958,7 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         self._set_subtitle_cues([])
         # A switch still opening must not connect after Stop.
         self._vlc_generation = getattr(self, "_vlc_generation", 0) + 1
-        stopped = self._vlc_call(self.player.stop)
+        stopped = self._vlc_stop = self._vlc_call(self.player.stop)
         self._is_paused = True
         self._has_seen_playing = False
         self.play_pause_btn.SetLabel(_("Play"))
@@ -1217,6 +1244,9 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
             self._gave_up = True
             self._manual_stop = True
             self._current_url = None
+            # Invalidate control-thread work that could still start this stream.
+            self._vlc_generation = getattr(self, "_vlc_generation", 0) + 1
+            self._vlc_stop = self._vlc_call(self.player.stop)
             wx.CallAfter(
                 self._notify_box,
                 _("Stream disconnected. The stream may be offline or experiencing issues.")
@@ -1555,7 +1585,7 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
                 # late must not start playing behind "Stream Lost" and hold
                 # the provider connection (Codex review on #44).
                 self._vlc_generation = getattr(self, "_vlc_generation", 0) + 1
-                self._vlc_call(self.player.stop)
+                self._vlc_stop = self._vlc_call(self.player.stop)
                 # Build informative error message
                 reason_hint = ""
                 if self._last_restart_reason:
@@ -2052,10 +2082,12 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         if not can_stop:
             self.play_pause_btn.SetLabel(_("Play"))
         self.play_pause_btn.SetName(self.play_pause_btn.GetLabel())
-        # Disabling a focused button otherwise leaves NVDA on an unusable control.
-        if (focused in (self.play_pause_btn, self.stop_btn) and not focused.IsEnabled()
-                and wx.Window.FindFocus() is focused):
-            self._focus_control_step(True)
+        # MSW can keep focus on a disabled button; wxGTK can drop it entirely.
+        # Keep a focus target that the toolkit has already moved elsewhere.
+        if focused in (self.play_pause_btn, self.stop_btn) and not focused.IsEnabled():
+            current = wx.Window.FindFocus()
+            if current is None or current is focused:
+                self._focus_control_step(True)
 
     def _update_status_label(self, prefix: str = "", volume_override: Optional[int] = None,
                              *, priority: int = 3) -> None:
@@ -2148,7 +2180,31 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
             name = str(state)
         return name.rsplit(".", 1)[-1].strip() or "Unknown"
 
+    def _apply_recording_seek(self, request):
+        generation, position, deadline = request
+        if generation != self._vlc_generation or self._manual_stop:
+            self._recording_seek_when_ready = None
+            return
+        length = self.player.get_length() if self.player.is_seekable() else 0
+        if length > 0:
+            self._recording_seek_when_ready = None
+            self._seek_media(target=min(position, length - 1))
+        elif time.monotonic() >= deadline:
+            self._recording_seek_when_ready = None
+            self._navigation_message(_("The player could not seek to the requested position."))
+
+    def _fail_queued_recording(self, queue, generation, ticket, reason):
+        if generation != self._vlc_generation or queue.ticket is not ticket or self._destroyed:
+            return
+        queue.stop()
+        self.stop(manual=True)
+        self._navigation_message(_("Playback queue stopped at {title}. {reason}").format(
+            title=(getattr(self, "_episode_channel", {}) or {}).get("name", ""), reason=reason))
+
     def _on_timer(self, _event: wx.TimerEvent) -> None:
+        opening_seek = getattr(self, "_recording_seek_when_ready", None)
+        if opening_seek:
+            self._apply_recording_seek(opening_seek)
         poll_seek = getattr(self, '_poll_media_seek', None)
         if callable(poll_seek) and poll_seek():
             return
@@ -2180,6 +2236,24 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
                 self._stall_ticks = 0
 
         if state_key == "playing":
+            queue = getattr(self, "_recording_queue", None)
+            ticket = getattr(self, "_recording_queue_ticket", None)
+            if ticket is not None and queue is not None and queue.ticket is ticket:
+                started = getattr(queue, "started", None)
+                if callable(started):
+                    started(self, self._vlc_generation, ticket)
+            if getattr(self, '_subtitle_timing_pending', False):
+                self._subtitle_timing_pending = False
+                delay = getattr(self, '_subtitle_timing_ms', 0)
+                # libVLC resets delay at set_media and rejects setting it
+                # before input starts. Restore a reconnect's adjustment only
+                # once Playing exists; new media already has its native zero.
+                if delay:
+                    try:
+                        if self.player.video_set_spu_delay(delay * 1000) < 0:
+                            raise ValueError('libVLC rejected subtitle delay')
+                    except Exception:
+                        LOG.warning('Could not restore subtitle timing', exc_info=True)
             self._maybe_apply_preferred_audio_track()
             self._maybe_reapply_audio_track()
 
@@ -2211,6 +2285,11 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         prefix = _("Paused") if self._is_paused else self._localized_state(state_name)
 
         if state_key == "error":
+            queue = getattr(self, "_recording_queue", None)
+            ticket = getattr(self, "_recording_queue_ticket", None)
+            if ticket is not None and queue is not None and queue.ticket is ticket:
+                InternalPlayerFrame._fail_queued_recording(self, queue, self._vlc_generation, ticket, _("Playback Error"))
+                return
             if not self._restart_expected_xtream_live():
                 self._schedule_restart("playback error", adjust_buffer=True)
                 prefix = _("Reconnecting...")
@@ -2224,7 +2303,17 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
                 else:
                     prefix = _("Refreshing stream...")
         elif state_key == "ended":
-            if self._restart_expected_xtream_live():
+            queue = getattr(self, "_recording_queue", None)
+            ticket = getattr(self, "_recording_queue_ticket", None)
+            queued_end = (ticket is not None and queue is not None and queue.ticket is ticket
+                          and not self._manual_stop and self._current_stream_kind == "vod")
+            if queued_end:
+                # Ended is a local file's EOF. libVLC may already have reset
+                # the media clock, which is only a reconnect hint for streams.
+                self.stop(manual=False)
+                prefix = _("Ended")
+                wx.CallAfter(queue.ended, self, self._vlc_generation, ticket)
+            elif self._restart_expected_xtream_live():
                 prefix = _("Refreshing stream...")
             elif self._should_auto_recover_on_end():
                 self._schedule_restart("stream ended unexpectedly")
@@ -2298,6 +2387,12 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
             self._go_to_media_time()
         elif action == "media_time":
             self._announce_media_time()
+        elif action == 'previous_episode':
+            self._navigate_episode(-1)
+        elif action == 'next_episode':
+            self._navigate_episode(1)
+        elif action == 'subtitle_timing':
+            self._subtitle_timing()
         elif action == "volume_up":
             self._adjust_volume(5 if event.ControlDown() else 2)
         elif action == "volume_down":
@@ -2360,7 +2455,7 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
     def _sync_volume_slider(self) -> None:
         if hasattr(self, "volume_slider") and self.volume_slider:
             try:
-                self.volume_slider.SetValue(int(min(100, max(0, self._volume_value))))
+                self.volume_slider.SetValue(int(min(200, max(0, self._volume_value))))
             except Exception:
                 LOG.debug("InternalPlayerFrame._sync_volume_slider: ignored exception", exc_info=True)
 
@@ -2373,12 +2468,12 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         event.Skip(False)
 
     def _adjust_volume(self, delta: int) -> None:
-        new_val = max(0, min(100, self._volume_value + delta))
+        new_val = max(0, min(200, self._volume_value + delta))
         if new_val != self._volume_value:
             self._apply_volume(new_val)
 
     def _apply_volume(self, value: float, *, remember=True) -> None:
-        value = max(0, min(100, int(value)))
+        value = max(0, min(200, int(value)))
         self._volume_value = value
         ival = int(value)
         
@@ -2633,7 +2728,8 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
             return
         # Off retains already-shown review text; choosing another track must
         # discard the external file, including a parser result still in flight.
-        if track_id != -1 and track_id != getattr(self, "_subtitle_file_track", None):
+        if getattr(self, '_embedded_speech', False) or getattr(self, '_embedded_worker', None) or (
+                track_id != -1 and track_id != getattr(self, "_subtitle_file_track", None)):
             self._set_subtitle_cues([])
         name = _("Off") if track_id == -1 else next(
             (name for tid, name in self._subtitle_tracks() if tid == track_id),
@@ -2669,6 +2765,90 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
             event.Skip()
             return
         self._select_subtitle(track_id)
+
+    def _read_embedded_track(self, _event=None):
+        from background_tasks import LatestTask
+        from recording_media import subtitle_tracks, embedded_cues
+        from subtitle_pipeline import TimedTextSource
+        channel = getattr(self, "_episode_channel", {}) or {}
+        path, recording_id = channel.get("local-recording", ""), channel.get("provider-id", "")
+        if not path or Path(path).suffix.lower() not in (".mkv", ".mka") or self._manual_stop:
+            self._navigation_message(_("Open a local Matroska recording to read its embedded subtitles."))
+            return
+        if getattr(self, "_embedded_worker", None) is not None:
+            self._embedded_worker.close()
+        worker = self._embedded_worker = LatestTask(wx.CallAfter)
+        generation = self._vlc_generation
+
+        def current():
+            return not self._destroyed and self._vlc_generation == generation and self._embedded_worker is worker
+
+        def finish_work():
+            worker.close()
+            if getattr(self, "_embedded_worker", None) is worker:
+                self._embedded_worker = None
+
+        def choose(rows, error):
+            if not current():
+                return
+            if error or not rows:
+                finish_work()
+                self._navigation_message(str(error) if error else _("No embedded subtitle tracks were found."))
+                return
+            labels = [" — ".join(filter(None, (
+                _("Track {id}").format(id=row["index"]), row["language"], row["title"], row["codec"],
+                "" if row["readable"] else _("Unavailable for speech")))) for row in rows]
+            dialog = wx.SingleChoiceDialog(self, _("Choose a subtitle track for speech:"), _("Read Embedded Subtitle Track..."), labels)
+            user_guide.set_help_topic(dialog, "subtitle-speech")
+            try:
+                if show_modal(dialog) != wx.ID_OK or not current() or dialog.GetSelection() < 0:
+                    finish_work()
+                    return
+                track = rows[dialog.GetSelection()]
+            finally:
+                dialog.Destroy()
+            if not track["readable"]:
+                finish_work()
+                self._navigation_message(_("This subtitle track cannot be read aloud."))
+                return
+            # Choosing a track replaces any external file and invalidates a
+            # parser result still in flight. Captions continue playing visually.
+            self._embedded_worker = None
+            self._set_subtitle_cues([])
+            self._embedded_worker = worker
+            version = self._subtitle_generation
+
+            def extract(canceled):
+                cues = embedded_cues(path, track, canceled)
+                if not cues or canceled():
+                    return (), None
+                source = TimedTextSource(cues, version + 1)
+                return source.cues, source
+
+            def loaded(result, failure):
+                if not current() or version != self._subtitle_generation:
+                    finish_work()
+                    return
+                finish_work()
+                if failure or not result[0]:
+                    self._navigation_message(str(failure) if failure else _("No subtitle text found in this file."))
+                    return
+                self._set_subtitle_cues(*result)
+                self._embedded_speech = True
+                self._subtitle_source_id = "embedded:" + str(track["index"])
+                self._navigation_message(_("The selected subtitle track is ready for speech."))
+
+            try:
+                worker.submit(extract, loaded)
+            except RuntimeError as error:
+                finish_work()
+                self._navigation_message(str(error))
+
+        try:
+            worker.submit(lambda canceled: subtitle_tracks(path, canceled, recording_id), choose)
+        except RuntimeError as error:
+            finish_work()
+            self._navigation_message(str(error))
 
     def _load_subtitle_file(self, _event: wx.CommandEvent) -> None:
         if getattr(self, '_live_buffer_active', False):
@@ -2742,13 +2922,19 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
                     and track_id in {tid for tid, _name in self._subtitle_tracks()}):
                 self._subtitle_file_track = track_id
 
-    def _set_subtitle_cues(self, cues: List[subtitle_cues.Cue], prepared_source=None) -> None:
+    def _set_subtitle_cues(self, cues: Sequence[subtitle_cues.Cue], prepared_source=None) -> None:
         from subtitle_pipeline import TimedTextSource
+        if not cues:
+            worker = getattr(self, "_embedded_worker", None)
+            if worker is not None:
+                worker.close()
+                self._embedded_worker = None
+            self._embedded_speech = False
         next_generation = self._subtitle_generation + 1
         if prepared_source is not None:
             if (not isinstance(prepared_source, TimedTextSource)
                     or prepared_source.generation != next_generation
-                    or prepared_source.cues != tuple(cues)):
+                    or (prepared_source.cues is not cues and prepared_source.cues != tuple(cues))):
                 raise ValueError("prepared subtitle source does not match this file generation")
         else:
             prepared_source = TimedTextSource(cues, next_generation)
@@ -2774,6 +2960,8 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
             self._cue_timer.Stop()
 
     def _on_cue_timer(self, _event: Optional[wx.TimerEvent] = None) -> None:
+        if getattr(self, '_subtitle_timing_pending', False) and getattr(self, '_subtitle_timing_ms', 0):
+            return
         pending = getattr(self, "_pending_media_seek", None)
         if pending is not None and pending.generation == getattr(self, "_vlc_generation", 0):
             return
@@ -2785,7 +2973,8 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
             spu = self.player.video_get_spu()
             source_id = getattr(self, "_subtitle_source_id", "")
             file_track = getattr(self, "_subtitle_file_track", None)
-            if source_id and file_track is None and spu >= 0:
+            embedded = getattr(self, "_embedded_speech", False)
+            if not embedded and source_id and file_track is None and spu >= 0:
                 # add_slave selects asynchronously. Bind only a newly added
                 # track, never whichever embedded track was active before it.
                 if spu not in self._subtitle_prior_track_ids:
@@ -2793,7 +2982,7 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
             if source_id and file_track is not None and spu not in (-1, file_track):
                 self._set_subtitle_cues([])
                 return
-            enabled = spu != -1 and not (source_id and file_track is None)
+            enabled = embedded or (spu != -1 and not (source_id and file_track is None))
             position = PlaybackPosition(
                 position_ms=self.player.get_time(), paused=self._is_paused,
                 subtitle_delay_ms=self.player.video_get_spu_delay() // 1000,
@@ -3135,7 +3324,7 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         self._resume_config = config
         self._resume_save = save
 
-    def prepare_vod_resume(self, channel) -> bool:
+    def prepare_vod_resume(self, channel, *, position_ms=None) -> bool:
         if getattr(self, "_resume_config", None) is not None:
             self._save_resume_checkpoint(force=True)
         self._resume_prepared = None
@@ -3145,7 +3334,8 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
             config.get(store_key) if isinstance(config, dict) else {}, channel)
         entry = entries.get(key)
         start = 0
-        if entry is not None:
+        choice = None
+        if entry is not None and position_ms is None:
             choice = choose_resume(self, entry["position_ms"])
             if choice == "cancel":
                 return False
@@ -3168,7 +3358,8 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
             config[store_key] = entries
             try:
                 if callable(self._resume_save):
-                    self._resume_save()
+                    if self._resume_save() is False:
+                        raise OSError(_("Could not save playback history changes."))
             except Exception:
                 config[store_key] = previous
                 raise
@@ -3176,9 +3367,12 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         # play() consumes this proposal only after the caller accepted it.
         self._resume_prepared = (key, start, playback_resume.metadata(channel))
         self._resume_prepared_store = store_key
+        self._explicit_recording_start_ms = position_ms
         return True
 
     def _save_resume_checkpoint(self, force=False) -> None:
+        if getattr(self, '_resume_history_write_pending', False):
+            return
         pending = getattr(self, "_pending_media_seek", None)
         if pending is not None and pending.generation == getattr(self, "_vlc_generation", 0):
             return
@@ -3218,7 +3412,8 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
                 config[store_key] = updated
                 try:
                     if callable(self._resume_save):
-                        self._resume_save()
+                        if self._resume_save() is False:
+                            raise OSError(_("Could not save playback history changes."))
                     self._resume_save_failed = False
                 except Exception as error:
                     config[store_key] = previous
@@ -3329,6 +3524,12 @@ class InternalPlayerFrame(MediaNavigationMixin, wx.Frame):
         if getattr(self, "_resume_config", None) is not None:
             self._save_resume_checkpoint(force=True)
         self._destroyed = True
+        queue = getattr(self, "_recording_queue", None)
+        if queue is not None and queue.playing:
+            queue.stop()
+        worker = getattr(self, "_embedded_worker", None)
+        if worker is not None:
+            worker.close()
         countdown = getattr(self, "_sleep_countdown", None)
         if countdown is not None:
             countdown.set_minutes(0)

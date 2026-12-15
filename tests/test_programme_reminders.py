@@ -116,16 +116,38 @@ def test_existing_native_modal_blocks_due_delivery_without_claiming_store():
     obj._poll_reminders()
 
 
+def immediate_operation(owner, name, work, done, dispatch):
+    try:
+        result, error = work(), None
+    except Exception as exc:
+        result, error = None, exc
+    done(result, error)
+    return True
+
+
 def planning_fixture(store,*,play=False,save_fails=False):
     spoken=[];opened=[];dialogs=[]
     class Dialog:
-        def __init__(self,*args):dialogs.append(args)
+        def __init__(self,*args):
+            dialogs.append(args)
+            self.action = "play" if play else "dismiss"
         def SetYesNoLabels(self,*args):pass
         def Destroy(self):pass
     wx=SimpleNamespace(MessageDialog=Dialog,YES_NO=1,NO_DEFAULT=2,ICON_INFORMATION=4,
-                       ICON_ERROR=8,ICON_WARNING=16,ID_YES=42,YES=42,OK=1)
-    cls,env=extract_class('planning_ui.py','PlanningMixin',['_poll_reminders','_confirm_reminder_exit'],{
+                       ICON_ERROR=8,ICON_WARNING=16,ID_YES=42,YES=42,OK=1,CallAfter=lambda fn,*args:fn(*args))
+    class ImmediateTask:
+        def __init__(self, _dispatch):
+            pass
+
+        def submit(self, work, ready):
+            ready(work(lambda: False), None)
+
+    cls,env=extract_class('planning_ui.py','PlanningMixin',['_poll_reminders','_reminders_ready','_reminder_failed',
+                                                            '_play_reminder_channel',
+                                                            '_save_alert_choice','_confirm_reminder_exit'],{
         'wx':wx,'reminders':reminders,'show_modal':lambda dialog:42 if play else 43,
+        'ReminderAlert':Dialog,'start_operation':immediate_operation,
+        'LatestTask':ImmediateTask,
         'datetime':datetime,'time':SimpleNamespace(time=lambda:NOW+500,monotonic=lambda:100),
         'message_box':lambda *args,**kwargs:43,
     })
@@ -136,6 +158,47 @@ def planning_fixture(store,*,play=False,save_fails=False):
     obj._play_live_channel=opened.append
     obj.all_channels=[dict(CHANNEL,url='new-resolved-input')]
     return obj,dialogs,opened,spoken
+
+
+@pytest.mark.parametrize("change", ["remove", "snooze", "replace"])
+@pytest.mark.parametrize("timing", ["between reads", "after polling"])
+def test_alert_is_ignored_when_the_due_snapshot_no_longer_matches(tmp_path, change, timing):
+    store = reminders.ReminderStore(str(tmp_path / "r.json"))
+    row = reminders.build(CHANNEL, program(), 5, now=NOW)
+    store.add(row)
+    result = store.due(NOW + 500)
+    assert len(result) == 1
+    old_rows = store.list()
+    if change == "remove":
+        store.remove(row["id"])
+    elif change == "snooze":
+        store.snooze(row["id"], minutes=1, now=NOW + 500)
+    else:
+        store.add(dict(row, title="Replacement"))
+        store.due(NOW + 500)
+    listed = store.list() if timing == "between reads" else old_rows
+    owner, dialogs, opened, errors = planning_fixture(store, play=True)
+
+    owner._reminders_ready((result, listed, None), None)
+
+    assert not dialogs and not opened and not errors
+    assert row["id"] not in owner._reminder_seen
+
+
+@pytest.mark.parametrize("action", ["acknowledge", "snooze"])
+def test_a_delayed_alert_action_does_not_change_a_replacement_reminder(tmp_path, action):
+    store = reminders.ReminderStore(str(tmp_path / "r.json"))
+    row = reminders.build(CHANNEL, program(), 5, now=NOW)
+    store.add(row)
+    snapshot, = store.due(NOW + 500)
+    store.add(dict(row, title="Replacement"))
+    replacement, = store.due(NOW + 500)
+    if action == "acknowledge":
+        store.acknowledge(row["id"], expected=snapshot)
+    else:
+        store.save_alert_choice(row["id"], NOW + 550, now=NOW + 500, expected=snapshot)
+    assert store.list() == [replacement]
+    assert replacement["status"] == "ready"
 
 
 def test_notification_does_not_open_a_channel_without_explicit_choice(tmp_path):
@@ -158,7 +221,7 @@ def test_user_can_open_only_a_uniquely_resolved_current_channel(tmp_path):
 def test_ack_failure_keeps_durable_ready_state_without_repeating_popup_in_process(tmp_path,monkeypatch):
     store=reminders.ReminderStore(str(tmp_path/'r.json'));store.add(reminders.build(CHANNEL,program(),5,now=NOW))
     original=store.due;store.due=lambda:original(NOW+500)
-    def fail(key):raise OSError('readonly')
+    def fail(key, **kwargs):raise OSError('readonly')
     monkeypatch.setattr(store,'acknowledge',fail)
     obj,dialogs,_,errors=planning_fixture(store)
     obj._poll_reminders();obj._poll_reminders()

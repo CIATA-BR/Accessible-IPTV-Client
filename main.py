@@ -9,6 +9,7 @@ import urllib.parse
 import sqlite3
 import threading
 import logging
+import math
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 import wx
 import datetime
@@ -16,6 +17,7 @@ import re
 import platform
 import functools
 import time
+import stat
 import subprocess
 import hashlib
 import concurrent.futures
@@ -65,7 +67,7 @@ import startup
 import updater
 from playlist import (
     EPGDatabase, EPGManagerDialog, PlaylistManagerDialog,
-    epg_database_has_programmes, epg_database_has_usable_data, epg_tables_present
+    epg_database_has_programmes, epg_database_usable_until, epg_tables_present
 )
 from playlist import (source_name_key, normalize_source_names)
 from channel_identity import guide_indexes, match_guide_channel
@@ -97,12 +99,14 @@ from subtitle_speech import SubtitleSpeechManager
 from subtitle_session import SubtitleSessionController
 from app_tts import AppTtsBackend, SpeechResult
 import recorder
+import recording_outcome
 from recorder import format_duration, format_size, parse_ffmpeg_progress, written_size
 import media_type
 from recorder import audio_stream_label, probe_audio_streams
 import catchup_direct
 import dvr
 import favorites
+import programme_reminders
 import settings_backup  # noqa: F401
 import shortcuts
 from client_timeshift import LiveBufferMixin
@@ -112,13 +116,13 @@ import user_guide
 # them too, and they must not import main (main imports them).
 from catchup_urls import (
     _CATCHUP_RETRY_BASE_DELAY_SECONDS, _CATCHUP_RETRY_MAX_ATTEMPTS,
-    _CATCHUP_SHORT_COMPLETION_RATIO, _catchup_failure_is_retryable,
+    _catchup_failure_is_retryable,
     _catchup_wall_clock, _expand_catchup_template, _ffmpeg_error_tag,  # noqa: F401 - tests read it
     _ffmpeg_exit_reason,
-    _implicit_catchup_source, _schedule_retry,
+    _implicit_catchup_source, _schedule_retry, _shift_catchup_window,
     _xtream_timeshift_url, single_stream_provider_key,
 )
-from dialog_utils import _context_row_index, _show_on_taskbar, _window_alive
+from dialog_utils import _bind_report_list_context_menu, _context_row_index, _show_on_taskbar, _window_alive
 from playlist_headers import (
     _extinf_name_comma,  # noqa: F401 - tests read main._extinf_name_comma
     _merge_playlist_header_guides,
@@ -136,11 +140,11 @@ from client_recording import RecordingReportsMixin, _recording_produced_media  #
 from client_ui import (  # noqa: F401 - re-exported: tests read main.*
     _MAIN_ACCEL_SHOW_PLAYER_ID, UiMixin, _main_window_accelerator_entries,
 )
-from playlist_index import PlaylistIndex
+from playlist_index import PlaylistIndex, channel_number
 from dialogs_misc import (
     AccessibleAboutDialog, AccountInfoDialog, AudioTrackPreferenceDialog,
     CastDiscoveryDialog, CatchupDialog, ChangelogDialog,
-    RecordingPaddingDialog, ShutdownCountdownDialog, WhatsOnNowDialog,
+    RecordingPaddingDialog, ShutdownCountdownDialog, WhatsOnNowDialog, report_issue,
 )
 
 _INTERNAL_PLAYER_FRAME_CLASS = None
@@ -151,6 +155,23 @@ _INTERNAL_PLAYER_IMPORT_ERROR = None
 # when no single playlist is selected: categories and channels come from every
 # loaded playlist.
 ALL_PLAYLISTS_SCOPE = ""
+
+def _archive_padding(config, show):
+    saved = show.get("schedule_padding") if show.get("from_schedule") else None
+    if saved is not None:
+        return tuple(max(0, int(value or 0)) for value in saved)
+    return (max(0, int(config.get("recording_pre_padding_minutes", 0) or 0)),
+            max(0, int(config.get("recording_post_padding_minutes", 2) or 0)))
+
+
+def _catchup_retry_programme(metadata):
+    return {
+        "start": metadata.get("programme_start", ""),
+        "end": metadata.get("programme_end", ""),
+        "from_schedule": bool(metadata.get("from_schedule")),
+        "schedule_padding": metadata.get("schedule_padding"),
+    }
+
 
 def _source_scope_id(src) -> str:
     """The stable id that tags a playlist's channels for the scope filter."""
@@ -219,6 +240,16 @@ def _scope_for_combo_selection(sources, sel: int) -> str:
     if 0 < sel <= len(tagged):
         return _source_scope_id(tagged[sel - 1])
     return ALL_PLAYLISTS_SCOPE
+
+
+class _RecordingPlayerHandoff(NamedTuple):
+    frame: object
+    generation: int
+    shown: bool
+    stopped: object
+    url: str
+    portal_version: Optional[int]
+    launch_generation: int
 
 
 _MODAL_BOX_DEPTH = 0
@@ -345,9 +376,10 @@ class UserGuideDialog(wx.Dialog):
         # loop is running, so a SetFocus made here would not last.
         wx.CallAfter(self._focus_text)
 
-    @staticmethod
-    def _fold(text: str) -> str:
+    def _fold(self, text: str) -> str:
         """Lower-case ``text`` without changing its length, so Find offsets stay exact."""
+        if self.guide.language == "tr":
+            text = text.translate(str.maketrans({"I": "ı", "İ": "i"}))
         # str.lower() can lengthen a string (a Turkish dotted capital I becomes
         # two code points), which would shift every match after it.
         return "".join(ch.lower() if len(ch.lower()) == 1 else ch for ch in text)
@@ -1024,6 +1056,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         self._tray_ready_timer: Optional[wx.CallLater] = None
         self.provider_clients: Dict[str, object] = {}
         self.provider_epg_sources: List[str] = []
+        self.provider_epg_by_source: Dict[str, List[str]] = {}
         # Guides named by plain M3U playlists' #EXTM3U headers (x-tvg-url),
         # kept apart so EPG Manager's checkbox can switch them off. Tracked per
         # playlist, so refreshing one playlist replaces only its own guides.
@@ -1101,10 +1134,10 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         self.recorder.on_storage_warning = self._recording_space_warning
         self._suppress_recording_notifications = False
         # Media-type detection (issue #33): per-session probe cache plus the
-        # set of channel identities with a classification probe in flight
-        # (and their ffmpeg handles, so a real session can preempt a probe).
+        # ownership of classification probes and their FFmpeg processes.
         self._media_type_cache = media_type.MediaTypeCache()
-        self._media_probe_inflight = set()
+        self._media_probe_lock = threading.Lock()
+        self._media_probe_inflight = {}
         self._media_probe_procs = {}
         self._media_probe_token = 0
         self._dvr_dialog = None
@@ -1119,7 +1152,10 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         # ``_recorded_since_shutdown_armed`` is what stops the option powering the
         # machine off the moment it is switched on: there has to be something to
         # wait for first.
-        self._shutdown_after_recordings = bool(self.config.get("shutdown_after_recordings", False))
+        # Arming is an explicit action for this run. A saved value from an
+        # earlier run must not trigger shutdown after a failed cancellation.
+        self._shutdown_after_recordings = False
+        self.config["shutdown_after_recordings"] = False
         self._recorded_since_shutdown_armed = False
         self._shutdown_dialog = None
         # Set when we are exiting on purpose (an update, or our own shutdown), so
@@ -1252,6 +1288,10 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 on_stop=self._stop_scheduled_recording,
                 on_update=self._on_dvr_schedule_updated,
                 on_series=self._refresh_series_recordings,
+                on_save_error=lambda: wx.CallAfter(
+                    self._show_or_queue_message_box,
+                    _("The recording schedule could not be saved. Check available disk space and write permissions."),
+                    _("Scheduled Recordings"), wx.OK | wx.ICON_WARNING),
                 poll_seconds=10,
             )
             self.dvr_scheduler = scheduler
@@ -1347,11 +1387,12 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         """
         if self._favorites_cache is None:
             self._favorites_cache = favorites.filter_channels(
-                self.scoped_all_channels(), self.favorite_keys)
+                self.scoped_all_channels(), self._favorite_key_set)
         return self._favorites_cache
 
     def _invalidate_favorites_cache(self):
         self._favorites_cache = None
+        self._favorite_key_set = set(favorites.resolve_legacy_keys(self.favorite_keys, self.all_channels))
 
     def _invalidate_program_match_index(self):
         """Drop EPG channel-match work that belongs to the old playlist."""
@@ -1440,6 +1481,8 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 channel for channel in self.scoped_all_channels()
                 if str(channel.get("playlist-id") or "") == scope
             ]
+        if isinstance(group, tuple) and len(group) == 2 and group[0] == "category":
+            group = group[1]
         return self.scoped_channels_by_group().get(group, [])
 
     # ------------------------------------------------------------------ #
@@ -1507,7 +1550,11 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             self.filter_box.ChangeValue("")
         except Exception:
             LOG.debug("IPTVClient.on_playlist_scope_changed: ignored exception", exc_info=True)
-        self._refresh_group_ui(preserve_focus=True)
+        IPTVClient._invalidate_vod_catalog(self)
+        if getattr(self, "view_mode", "live") == "vod":
+            self._load_vod_catalog(preserve_focus=True)
+        else:
+            self._refresh_group_ui(preserve_focus=True)
         if _event is None and hasattr(self.playlist_scope_combo, "SetFocus"):
             self.playlist_scope_combo.SetFocus()
 
@@ -1792,6 +1839,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             self._now_playing_timer = None
 
     def _on_now_playing_timer(self, _event):
+        self._refresh_epg_when_due()
         # Nobody reads the row labels while the window sits in the tray, and
         # each refresh is a guide query plus a match of every channel.
         # restore_from_tray refreshes them as the window comes back.
@@ -1814,7 +1862,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                           wx.OK | wx.ICON_WARNING)
             return
         was_favorite = self._is_favorite(channel)
-        keys, is_favorite = favorites.toggle(self.favorite_keys, channel)
+        keys, is_favorite = favorites.toggle(self.favorite_keys, channel, channels=self.all_channels)
         self.favorite_keys = keys
         self._favorite_key_set = set(keys)
         self.config["favorites"] = keys
@@ -2036,16 +2084,17 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         keep = None
         if only is not None:
             keep = (list(self.all_channels), dict(getattr(self, "provider_clients", None) or {}),
-                    list(getattr(self, "provider_epg_sources", None) or []),
+                    dict(getattr(self, "provider_epg_by_source", None) or {}),
                     dict(getattr(self, "playlist_epg_by_source", None) or {}))
-        # What every source had before this load, so a source that cannot be
-        # fetched keeps its channels and its provider session instead of
-        # disappearing from the list. A partial refresh carries that in `keep`.
+        # A failed source keeps its channels, provider session and M3U guides.
+        # A partial refresh carries the same snapshot in `keep`.
         previous = None
         if keep is None:
             previous = {
                 "channels": list(self.all_channels),
                 "clients": dict(getattr(self, "provider_clients", None) or {}),
+                "provider_guides": dict(getattr(self, "provider_epg_by_source", None) or {}),
+                "playlist_guides": dict(getattr(self, "playlist_epg_by_source", None) or {}),
             }
         self._playlist_load_token += 1
         self._pending_epg_autostart = True
@@ -2201,6 +2250,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         loaded = load_config()
         self.config.clear()
         self.config.update(loaded)
+        self.config["shutdown_after_recordings"] = self._shutdown_after_recordings
         channel_preferences.configure(self.config)
         self._sync_player_menu_from_config()
         for level, item in enumerate(getattr(self, "_announcement_items", ())):
@@ -2224,8 +2274,6 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             self.playlist_scope = ALL_PLAYLISTS_SCOPE
         self._fill_playlist_scope_combo()
         self._sync_favorite_menu_item()
-        self._shutdown_after_recordings = self._bool_pref(
-            self.config.get("shutdown_after_recordings", False))
         item = getattr(self, "_shutdown_after_item", None)
         if item is not None:
             try:
@@ -2299,10 +2347,29 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 previous_by_scope.setdefault(scope_id, []).append(ch)
         failed_sources: List[str] = []
 
+        def collect(channels, scope_id, seen, by_group, collected):
+            for channel in channels:
+                key = (scope_id, channel.get("name", ""), channel.get("url", ""), channel.get("provider-id", ""))
+                if channel.get("provider-type") == "stalker":
+                    key += (programme_reminders.portal_identity(channel),)
+                if key in seen:
+                    continue
+                seen.add(key)
+                group = channel.get("group") or "Uncategorized"
+                if not isinstance(group, str):
+                    # Older results may still hold numeric provider genre IDs.
+                    group = str(group)
+                    channel = dict(channel, group=group)
+                if scope_id:
+                    channel["playlist-id"] = scope_id
+                by_group.setdefault(group, []).append(channel)
+                collected.append(channel)
+
         # Fast prefill from parsed caches (no network) so UI shows something immediately.
         prefilled_by_group: Dict[str, List[Dict[str, str]]] = {}
         prefilled_all: List[Dict[str, str]] = []
         prefill_seen = set()
+        cached_by_scope = {}
 
         # (hash, channels) already read from a parsed-cache file during prefill, keyed by
         # that file's path. On the common "nothing changed" launch, fetch_and_process_playlist
@@ -2341,26 +2408,14 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             # Tag each channel with the playlist it came from so the playlist
             # scope combo can show a single playlist's categories.
             scope_id = _source_scope_id(src)
-            for ch in cached:
-                key = (scope_id, ch.get("name", ""), ch.get("url", ""), ch.get("provider-id", ""))
-                if key in prefill_seen:
-                    continue
-                if scope_id:
-                    ch["playlist-id"] = scope_id
-                prefill_seen.add(key)
-                grp = ch.get("group") or "Uncategorized"
-                prefilled_by_group.setdefault(grp, []).append(ch)
-                prefilled_all.append(ch)
+            cached_by_scope[scope_id] = cached
+            collect(cached, scope_id, prefill_seen, prefilled_by_group, prefilled_all)
 
         # A partial refresh leaves the channels on screen until it is done.
         for _src in (playlist_sources if only is None else ()):
             _prefill_from_cache(_src)
 
         if prefilled_all:
-            seen_channel_keys.update(prefill_seen)
-            channels_by_group = {grp: lst.copy() for grp, lst in prefilled_by_group.items()}
-            all_channels = list(prefilled_all)
-
             def apply_prefill(pref_by_group, pref_all):
                 if refresh_token != self._playlist_load_token:
                     return
@@ -2377,7 +2432,8 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 IPTVClient._warm_program_match_index(self)
                 self._invalidate_favorites_cache()
                 self._fill_playlist_scope_combo()
-                self._refresh_group_ui()
+                if self.view_mode != "vod":
+                    self._refresh_group_ui()
                 warm_index = getattr(self, "_warm_playlist_index_background", None)
                 if warm_index is not None:
                     warm_index()
@@ -2386,8 +2442,8 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
 
         # We will collect these from the workers
         provider_clients_local: Dict[str, object] = {}
-        provider_epg_sources: List[str] = list(keep[2]) if keep else []
-        previous_playlist_epg: Dict[str, List[str]] = dict(keep[3]) if keep else {}
+        provider_guides = dict(keep[2] if keep else previous.get("provider_guides", {}))
+        previous_playlist_epg: Dict[str, List[str]] = keep[3] if keep else previous.get("playlist_guides", {})
         fetched_playlist_epg: Dict[str, List[str]] = {}
 
         def fetch_and_process_playlist(src):
@@ -2398,7 +2454,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             result = {
                 "channels": [],
                 "clients": {},
-                "epg_sources": [],
+                "epg_sources": None,  # Unchanged until a provider is refreshed successfully.
                 # None unless this load read the playlist's text.
                 "playlist_epg_sources": None,
                 "valid_cache": None,
@@ -2449,9 +2505,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                         
                         result["channels"] = channels or []
                         result["clients"][provider_id] = client
-                        if cfg.auto_epg:
-                            for epg in client.epg_urls():
-                                if epg: result["epg_sources"].append(epg)
+                        result["epg_sources"] = [epg for epg in client.epg_urls() if epg] if cfg.auto_epg else []
 
                     elif stype == "stalker":
                         cfg = StalkerPortalConfig(
@@ -2471,8 +2525,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                         
                         result["channels"] = channels
                         result["clients"][provider_id] = client
-                        for epg in epgs:
-                            if epg: result["epg_sources"].append(epg)
+                        result["epg_sources"] = [epg for epg in epgs if epg] if cfg.auto_epg else []
                     else:
                         pass # Unknown dict source
                     return result
@@ -2522,7 +2575,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
 
                     result["channels"] = channels or []
 
-                elif isinstance(src, str) and os.path.exists(src):
+                elif isinstance(src, str):
                     # utf-8-sig: a file that starts with a byte order mark
                     # would otherwise open with a garbage channel and lose the
                     # header's attributes.
@@ -2556,7 +2609,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 # had: a playlist that disappears because one download failed
                 # is worse than one that is a single refresh out of date.
                 scope_id = _source_scope_id(src)
-                result["channels"] = list(previous_by_scope.get(scope_id, []))
+                result["channels"] = previous_by_scope.get(scope_id) or cached_by_scope.get(scope_id, ())
                 if isinstance(src, dict):
                     pid = src.get("id") or src.get("provider_id")
                     if pid in previous_clients:
@@ -2574,7 +2627,8 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             for future in concurrent.futures.as_completed(futures):
                 src = futures[future]
                 res = future.result()
-                if res["error"]:
+                failed = res["error"] is not None
+                if failed:
                     failed_sources.append(src)
                     if not res["channels"]:
                         continue
@@ -2586,28 +2640,23 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                     valid_caches.add(res["valid_cache"])
                 
                 provider_clients_local.update(res["clients"])
-                for epg in res["epg_sources"]:
-                    if epg not in provider_epg_sources:
-                        provider_epg_sources.append(epg)
+                scope_id = _source_scope_id(src)
+                if isinstance(src, dict) and not failed and res["epg_sources"] is not None:
+                    provider_guides[scope_id] = res["epg_sources"]
                 # A playlist fetched in this load replaces its own header guides
                 # (even with none, when its header dropped them); one kept from
                 # the previous load during a partial refresh keeps them.
-                if isinstance(src, str) and res["playlist_epg_sources"] is not None:
+                if isinstance(src, str) and not failed and res["playlist_epg_sources"] is not None:
                     fetched_playlist_epg[src] = list(res["playlist_epg_sources"])
                 
-                for ch in res["channels"]:
-                    scope_id = _source_scope_id(src)
-                    key = (scope_id, ch.get("name", ""), ch.get("url", ""), ch.get("provider-id", ""))
-                    if key in seen_channel_keys:
-                        continue
-                    seen_channel_keys.add(key)
-                    # Remember which playlist each channel belongs to so the
-                    # playlist scope combo can filter categories per playlist.
-                    if scope_id:
-                        ch["playlist-id"] = scope_id
-                    grp = ch.get("group") or "Uncategorized"
-                    channels_by_group.setdefault(grp, []).append(ch)
-                    all_channels.append(ch)
+                collect(res["channels"], scope_id, seen_channel_keys, channels_by_group, all_channels)
+
+        provider_guides = {
+            scope: provider_guides[scope]
+            for src in playlist_sources if isinstance(src, dict) and src.get("auto_epg", True)
+            if (scope := _source_scope_id(src)) in provider_guides
+        }
+        provider_epg_sources = list(dict.fromkeys(epg for guides in provider_guides.values() for epg in guides))
 
         def finish_playlist_load_and_start_background_tasks():
             # A stale background load (e.g. the refresh timer firing during a slow
@@ -2630,6 +2679,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 self._program_match_cache = None  # holds the old channel list
             self._invalidate_favorites_cache()
             self.provider_clients = provider_clients_local
+            self.provider_epg_by_source = provider_guides
             self.provider_epg_sources = provider_epg_sources
             self.playlist_epg_by_source, self.playlist_epg_sources = _merge_playlist_header_guides(
                 previous_playlist_epg, fetched_playlist_epg, playlist_sources)
@@ -2637,9 +2687,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             self._pending_epg_autostart = True
             self._pending_epg_autostart_token = refresh_token
             # A reload invalidates any previously built VOD catalogue.
-            self.vod_loaded = False
-            self.vod_groups = {}
-            self.vod_group_order = []
+            IPTVClient._invalidate_vod_catalog(self)
             self._fill_playlist_scope_combo()
             if self.view_mode == "vod":
                 # The catalogue being built belongs to the playlist that was
@@ -2953,38 +3001,104 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 or _("IPTV Stream"))
 
     def _remember_played_channel(self, channel: Optional[Dict[str, str]]) -> None:
-        key = favorites.channel_key(channel)
+        key = favorites.history_key(channel)
         if not key:
             return
         recent = favorites.normalize(getattr(self, "recent_channel_keys", []))
         if recent and recent[0] == key:
             return
-        self.recent_channel_keys = ([key] + [item for item in recent if item != key])[:20]
+        aliases = {key, favorites.legacy_channel_key(channel)}
+        self.recent_channel_keys = ([key] + [item for item in recent if item not in aliases])[:20]
         self.config["recent_channels"] = self.recent_channel_keys
         save_config(self.config)
 
     def _recent_channels(self) -> List[Dict[str, str]]:
-        by_key = {favorites.channel_key(ch): ch for ch in self.all_channels}
-        return [by_key[key] for key in self.recent_channel_keys if key in by_key]
+        return favorites.history_channels(self.recent_channel_keys, self.all_channels)
 
     def _play_live_channel(self, channel: Dict[str, str]) -> None:
-        try:
-            url = self._resolve_live_url(channel)
-        except Exception as err:
-            message_box(_("Could not resolve stream URL:\n{error}").format(error=err),
-                        _("Playback Error"), wx.OK | wx.ICON_ERROR)
-            return
-        self._terminate_media_probe(channel)
-        self._launch_stream(url, self._channel_display_name(channel), stream_kind="live",
-                            channel=channel)
+        def ready(url, _catchup):
+            self._launch_stream(url, self._channel_display_name(channel), stream_kind="live",
+                                channel=channel)
+        IPTVClient._resolve_for_playback(self, channel, None, ready)
+
+    def _cancel_pending_portal_playback(self):
+        self._playback_request = None
+        worker = getattr(self, '_portal_playback_worker', None)
+        if worker is not None:
+            worker.cancel()
+
+    def _resolve_for_playback(self, channel, show, ready, *, archive=False, on_error=None):
+        """Resolve the selection and release advisory probes before opening media."""
+        request = self._playback_request = object()
+
+        def current():
+            return self._playback_request is request and not getattr(self, "_closing_application", False)
+
+        def resolve():
+            if show and (archive or self._channel_has_catchup(channel)):
+                return self._resolve_show_url(channel, show)
+            return self._resolve_live_url(channel), False
+
+        def deliver(result, error):
+            if not current():
+                return
+            if error is not None:
+                self._playback_request = None
+                if on_error is not None:
+                    on_error(error)
+                else:
+                    message_box(_("Could not resolve stream URL:\n{error}").format(error=error),
+                                _("Playback Error"), wx.OK | wx.ICON_ERROR)
+                return
+
+            def play():
+                if current():
+                    self._playback_request = None
+                    ready(*result)
+
+            try:
+                retiring = IPTVClient._retire_media_probes(self, channel)
+            except RuntimeError as err:
+                deliver(None, err)
+                return
+            if retiring is None:
+                play()
+            else:
+                def released(result):
+                    error = result.exception()
+                    if error is None:
+                        wx.CallAfter(play)
+                    else:
+                        wx.CallAfter(deliver, None, error)
+                retiring.add_done_callback(released)
+
+        worker = getattr(self, "_portal_playback_worker", None)
+        if channel.get("provider-type") == "stalker":
+            from background_tasks import LatestTask
+            if worker is None:
+                worker = self._portal_playback_worker = LatestTask(wx.CallAfter, parallelism=2)
+            self._show_playing_info(_("Connecting to {channel}…").format(channel=self._channel_display_name(channel)))
+            try:
+                worker.submit(lambda canceled: None if canceled() else resolve(), deliver)
+            except RuntimeError as error:
+                deliver(None, error)
+        else:
+            if worker is not None:
+                worker.cancel()
+            try:
+                result = resolve()
+            except Exception as error:
+                deliver(None, error)
+            else:
+                deliver(result, None)
 
     def _play_previous_channel(self, _event=None) -> None:
-        recent = self._recent_channels()
-        if len(recent) < 2:
+        recent = favorites.history_channels(self.recent_channel_keys[1:], self.all_channels)
+        if not recent:
             message_box(_("No previous channel is available."), _("Previous Channel"),
                         wx.OK | wx.ICON_INFORMATION)
             return
-        self._play_live_channel(recent[1])
+        self._play_live_channel(recent[0])
 
     def _show_recent_channels(self, _event=None) -> None:
         recent = self._recent_channels()
@@ -2994,7 +3108,9 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             return
         dlg = wx.SingleChoiceDialog(self, _("Choose a channel to play:"),
                                     _("Recently Watched"),
-                                    [self._channel_display_name(ch) for ch in recent])
+                                    favorites.history_labels(recent, {
+                                        _source_scope_id(src): self._scope_choice_label(src)
+                                        for src in self._scoped_sources()}))
         try:
             if dlg.ShowModal() == wx.ID_OK:
                 self._play_live_channel(recent[dlg.GetSelection()])
@@ -3013,17 +3129,38 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             value = dlg.GetValue().strip()
         finally:
             dlg.Destroy()
-        if not value.isdecimal() or int(value) < 1:
+        digits = channel_number(value)
+        if not digits:
             message_box(_("Enter a positive channel number."),
                         _("Go to Channel Number"), wx.OK | wx.ICON_WARNING)
             return
-        number = int(value)
-        channel = next((ch for ch in channels
-                        if str(ch.get("number") or ch.get("tvg-chno") or "") == value), None)
-        if channel is None and number <= len(channels):
-            channel = channels[number - 1]
+        def number(ch):
+            data = ch.get("provider-data") or {}
+            portal_number = data.get("number") if isinstance(data, dict) and ch.get("provider-type") == "stalker" else ""
+            return channel_number(ch.get("number") or ch.get("tvg-chno") or portal_number)
+        matches = [ch for ch in channels if number(ch) == digits]
+        if len(matches) > 1:
+            aliases = {_source_scope_id(src): self._scope_choice_label(src)
+                       for src in self._scoped_sources()}
+            labels = favorites.history_labels(matches, aliases)
+            if len({label.casefold() for label in labels}) != len(labels):
+                labels = [f"{index}. {label}" for index, label in enumerate(labels, 1)]
+            choice = wx.SingleChoiceDialog(self, _("Choose a channel to play:"),
+                                           _("Go to Channel Number"), labels)
+            try:
+                index = choice.GetSelection() if choice.ShowModal() == wx.ID_OK else -1
+            finally:
+                choice.Destroy()
+            if 0 <= index < len(matches):
+                self._play_live_channel(matches[index])
+            return
+        channel = matches[0] if matches else None
+        if channel is None and len(digits) <= len(str(len(channels))) and int(digits) <= len(channels):
+            at_position = channels[int(digits) - 1]
+            if not number(at_position):
+                channel = at_position
         if channel is None:
-            message_box(_("Channel number {number} was not found.").format(number=number),
+            message_box(_("Channel number {number} was not found.").format(number=digits),
                         _("Go to Channel Number"), wx.OK | wx.ICON_INFORMATION)
             return
         self._play_live_channel(channel)
@@ -3280,10 +3417,10 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
     def _recording_format_label(self, key: str) -> str:
         labels = {
             "provider_mkv": _("Provider quality (copy, MKV)"),
-            "provider_mp4": _("Provider quality (copy, MP4)"),
+            "provider_mp4": _("MP4 (original video, AAC audio)"),
             "x264_mkv": _("x264 re-encode (MKV)"),
             "x264_mp4": _("x264 re-encode (MP4)"),
-            "provider_mka": _("Provider quality (stream copy, MKA)"),
+            "provider_mka": _("MKA (all audio tracks, original encoding)"),
             "audio_mp3_v0": _("Audio only (MP3 V0)"),
             "audio_flac": _("Audio only (FLAC)"),
             "audio_wav": _("Audio only (WAV)"),
@@ -3332,36 +3469,56 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                           wx.OK | wx.ICON_INFORMATION)
             return
 
-        duplicate = self._find_duplicate_scheduled_job(job)
-        if duplicate:
-            try:
-                updated = repeat and self._ensure_dvr_scheduler().set_repeat(str(duplicate["id"]), repeat)
-            except (OSError, ValueError) as error:
-                message_box(_("Could not schedule recording:\n{error}").format(error=error),
-                            _("Schedule Recording"), wx.OK | wx.ICON_ERROR)
-                return
-            if updated:
-                message_box(_("Recording updated to repeat."), _("Schedule Recording"),
-                            wx.OK | wx.ICON_INFORMATION)
-                return
-            message_box(_("This programme is already scheduled to record."),
-                          _("Schedule Recording"), wx.OK | wx.ICON_INFORMATION)
-            return
-
+        from background_tasks import start_operation
         import recording_limits
-        warning = recording_limits.warning(self.config, channel, job["start_ts"], job["stop_ts"],
-                                            self._ensure_dvr_scheduler().list_jobs(include_done=False))
-        if warning and message_box(warning,
-                _("Recording Conflict"), wx.YES_NO | wx.ICON_WARNING) != wx.YES:
-            return
+        scheduler = self._ensure_dvr_scheduler(start=True)
+        config = dict(self.config)
+        operation = "epg-schedule-" + str(hash((self._channel_record_key(channel), job["start_at"], job["end_at"])))
 
-        try:
-            self._ensure_dvr_scheduler(start=True).add_job(job)
-        except (OSError, ValueError) as err:
-            message_box(_("Could not schedule recording:\n{error}").format(error=err),
-                        _("Schedule Recording"), wx.OK | wx.ICON_ERROR)
-            return
-        if not self._epg_guide_is_usable():
+        def preflight():
+            duplicate = self._find_duplicate_scheduled_job(job)
+            warning = "" if duplicate else recording_limits.warning(
+                config, channel, job["start_ts"], job["stop_ts"], scheduler.list_jobs(include_done=False))
+            return duplicate, warning
+
+        def error_message(error):
+            message_box(_("Could not schedule recording:\n{error}").format(error=error),
+                        _("Schedule Recording"), wx.OK | wx.ICON_ERROR, parent=self)
+
+        def ready(result, error):
+            if error:
+                error_message(error)
+                return
+            duplicate, warning = result
+            if duplicate and not repeat:
+                message_box(_("This programme is already scheduled to record."),
+                            _("Schedule Recording"), wx.OK | wx.ICON_INFORMATION, parent=self)
+                return
+            if warning:
+                from recording_conflicts_ui import confirm_conflicts
+                if not confirm_conflicts(self, channel, job["start_ts"], job["stop_ts"], warning, proposal=job):
+                    return
+            def save():
+                if duplicate:
+                    if not scheduler.set_repeat(str(duplicate["id"]), repeat,
+                                                expected_window=(duplicate["start_ts"], duplicate["stop_ts"])):
+                        raise ValueError(_("The recording changed. Reopen its timing dialog."))
+                else:
+                    scheduler.add_job(job, channel_key=self._channel_record_key)
+                return True if duplicate else self._epg_guide_is_usable()
+            def saved(usable, error):
+                if error:
+                    error_message(error)
+                elif duplicate:
+                    message_box(_("Recording updated to repeat."), _("Schedule Recording"),
+                                wx.OK | wx.ICON_INFORMATION, parent=self)
+                else:
+                    self._report_scheduled_program(job, usable)
+            start_operation(self, operation + "-write", save, saved, wx.CallAfter)
+        start_operation(self, operation, preflight, ready, wx.CallAfter)
+
+    def _report_scheduled_program(self, job, usable):
+        if not usable:
             # The guide is not imported (or not current), so this is the only
             # programme the user could see and the schedule can offer no
             # picture of what is coming. Say so: an empty Scheduled Recordings
@@ -3414,7 +3571,6 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         if not rules or not epg_database_has_programmes(get_db_path()):
             return
         now = datetime.datetime.now(datetime.timezone.utc)
-        all_jobs = scheduler.list_jobs()
         db = EPGDatabase(get_db_path(), readonly=True)
         try:
             for rule in rules:
@@ -3422,38 +3578,17 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 title = str(rule.get("title") or "").strip().casefold()
                 if not channel or not title:
                     continue
-                # Rerun suppression: an episode this rule already has —
-                # the picked airing, a job an earlier scan added, or one
-                # already recorded — is not scheduled again when the
-                # guide repeats it inside the horizon. Programmes whose
-                # episode cannot be identified are never suppressed.
-                taken_episodes = dvr.taken_episode_keys(all_jobs, rule.get("id"))
+                candidates = []
                 for program in db.get_schedule(channel, now, now + datetime.timedelta(days=14)):
                     if dvr.program_title(program).strip().casefold() != title:
                         continue
-                    episode_key = dvr.program_episode_key(program)
-                    if episode_key is not None and episode_key in taken_episodes:
-                        continue
                     try:
-                        job = dvr.build_job(
-                            channel, program, str(rule.get("format") or "provider_mkv"),
-                            pre_padding_minutes=rule.get("pre_padding_minutes", 0),
-                            post_padding_minutes=rule.get("post_padding_minutes", 2))
+                        pre, post = dvr.series_padding_at(rule, program.get('start') or '')
+                        candidates.append(dvr.build_job(channel, program, str(rule.get("format") or "provider_mkv"),
+                                                        pre_padding_minutes=pre, post_padding_minutes=post))
                     except (ValueError, TypeError):
                         continue
-                    if float(job["stop_ts"]) <= time.time():
-                        continue
-                    if any(existing.get("start_at") == job["start_at"]
-                           and self._channel_record_key(existing.get("channel") or {})
-                           == self._channel_record_key(channel)
-                           for existing in scheduler.list_jobs()):
-                        continue
-                    if job["start_at"] == rule.get("start_at"):
-                        continue
-                    job["series_source"] = rule["id"]
-                    scheduler.add_job(job)
-                    if episode_key is not None:
-                        taken_episodes.add(episode_key)
+                scheduler.add_series_episodes(rule, candidates, self._channel_record_key)
         finally:
             db.close()
 
@@ -3470,10 +3605,14 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         self._dvr_dialog.Show()
 
     def _on_dvr_schedule_updated(self):
+        if getattr(self, "_closing_application", False):
+            return
         manager = getattr(self, "_recording_power", None)
         if manager:
             manager.refresh()
         def refresh():
+            if getattr(self, "_closing_application", False):
+                return
             dlg = getattr(self, "_dvr_dialog", None)
             if dlg:
                 try:
@@ -3533,7 +3672,10 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             if frame is not None and not getattr(frame, "_destroyed", False):
                 current = getattr(frame, "_current_url", "") or getattr(frame, "_last_resolved_url", "")
                 if single_stream_provider_key(current) == key:
-                    return True
+                    stopping = getattr(frame, "_vlc_stop", None)
+                    if (not getattr(frame, "_manual_stop", False)
+                            or (stopping is not None and not stopping.done())):
+                        return True
         caster = getattr(self, "caster", None)
         cast_url = getattr(self, "_active_cast_source_url", "")
         if caster is not None and caster.is_connected() and single_stream_provider_key(cast_url) == key:
@@ -3611,13 +3753,10 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         # user is still reading the confirmation that created the job, so it
         # must use the notification gate rather than nesting a second modal
         # message box in wxMSW's first message loop.
-        wx.CallAfter(
-            self._show_or_queue_message_box,
-            _("Scheduled recording started:\n{title}").format(
-                title=job.get("display_title") or job.get("title") or ""),
-            _("Scheduled Recording"),
-            wx.OK | wx.ICON_INFORMATION,
-        )
+        message = _("Scheduled recording started:\n{title}").format(
+            title=job.get("display_title") or job.get("title") or "")
+        wx.CallAfter(RecordingReportsMixin._report_recording_success, self,
+                     message, _("Scheduled Recording"), message)
         return rec
 
     def _stop_scheduled_recording(self, job: Dict[str, object]):
@@ -3642,7 +3781,23 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         except Exception:
             LOG.debug("IPTVClient._upcoming_dvr_jobs: ignored exception", exc_info=True)
             return []
-        return [job for job in jobs if job.get("status") == dvr.STATUS_SCHEDULED]
+        upcoming = {}
+        for job in jobs:
+            if job.get("status") != dvr.STATUS_SCHEDULED:
+                continue
+            if dvr.paused_occurrence(job):
+                if job.get("repeat") not in dvr.TIME_REPEATS:
+                    continue
+                last = datetime.date.fromisoformat(job["pause_dates"][1])
+                if last > datetime.date.max - datetime.timedelta(days=8):
+                    continue
+                job = dvr.next_time_occurrence(
+                    job, time.time(), future_only=True, earliest_date=last + datetime.timedelta(days=1))
+                if dvr.paused_occurrence(job):
+                    continue
+            upcoming[job["id"]] = job
+        return sorted(upcoming.values(), key=lambda job: job["start_ts"])
+
     def _cancel_scheduled_recording(self, job_id: str) -> bool:
         job = self._ensure_dvr_scheduler().get_job(job_id)
         if not job:
@@ -3667,155 +3822,236 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         key = self._channel_record_key(channel)
         pending = getattr(self, "_pending_recording_starts", None)
         if pending is None:
-            pending = self._pending_recording_starts = set()
+            pending = self._pending_recording_starts = {}
+            self._recording_start_lanes = {}
+            self._recording_player_handoffs = {}
         if key in pending:
-            # Pressed again while the stream is still being asked for its
-            # audio tracks: the toggle's "stop", just before it started.
-            pending.discard(key)
-            message_box(_("Stopping recording for {name}...").format(
-                name=self._channel_display_name(channel)),
-                _("Recording"), wx.OK | wx.ICON_INFORMATION)
-            return
-        # Toggle: if this channel is already recording, stop it instead.
-        if self.recorder.is_recording(key):
             self._stop_recording_for_channel(channel)
             return
-        try:
-            url = self._resolve_live_url(channel)
-        except ProviderError as err:
-            message_box(_("Provider error: {error}").format(error=err),
-                          _("Recording Error"), wx.OK | wx.ICON_ERROR)
-            return
-        except Exception as err:
-            message_box(_("Could not resolve stream URL:\n{error}").format(error=err),
-                          _("Recording Error"), wx.OK | wx.ICON_ERROR)
-            return
-        if not url:
-            message_box(_("Could not find a stream URL for this channel."),
-                          _("Recording Error"), wx.OK | wx.ICON_WARNING)
+
+        lanes = self._recording_start_lanes
+        handoffs = self._recording_player_handoffs
+        prior = lanes.get(key)
+        if prior is None and self.recorder.is_recording(key):
+            self._stop_recording_for_channel(channel)
             return
 
-        headers = channel_http_headers(channel)
+        request = threading.Event()
+        pending[key] = request
+        channel = dict(channel)
         name = self._channel_display_name(channel)
-        # Issue #33: the format follows the stream's media type, using the
-        # separate audio/video preferences. Unknown streams keep today's
-        # behaviour (the video preference).
+        headers = channel_http_headers(channel)
         fmt, media, _source = self._recording_format_for_channel(channel)
-        out_dir = get_recordings_dir(self.config)
         intent = self._recording_audio_intent(channel)
-        # Recording the channel the built-in player is showing takes one
-        # provider connection, not two (issue #13): the player lets go of the
-        # stream, the recording opens it, and the player then watches the
-        # recording's own copy of it through a local relay.
-        share = self._player_is_showing(channel)
-        lookup = getattr(self, '_buffer_source', None)
-        if callable(lookup) and lookup(url, headers) is not None:
-            share = False
-        # Issue #33: a background classification probe is advisory; the real
-        # recording preempts it so its open connection cannot refuse this one
-        # on a one-stream provider.
-        self._terminate_media_probe(channel)
-        if IPTVClient._single_stream_provider_busy(self, url, include_player=not share):
-            message_box(IPTVClient._single_stream_provider_refusal(self),
-                        _("Recording Error"), wx.OK | wx.ICON_WARNING)
-            return
-        player_shown = False
-        player_stopped = None
-        if share:
-            frame = self._internal_player_frame
-            try:
-                player_shown = bool(frame.IsShown())
-            except Exception:
-                player_shown = False
-            player_stopped = frame.stop(manual=True)
-        if intent is None and not share:
-            self._start_live_recording(key, url, name, fmt, headers, out_dir, None,
-                                       media=media, channel=channel)
-            return
-        # Waiting for the provider, and keeping the right audio track (asking
-        # the stream which tracks it carries), are network work: off the UI
-        # thread, then back here.
-        pending.add(key)
+        config = {"recordings_dir": self.config.get("recordings_dir", "")}
+        self._sync_internal_player_record_state()
 
-        def probe():
+        def canceled():
+            return request.is_set() or getattr(self, "_closing_application", False)
+
+        def current():
+            return pending.get(key) is request and not canceled()
+
+        def handoff():
+            state = handoffs.get(key)
+            if state and IPTVClient._recording_handoff_is_current(self, state):
+                return state
+            handoffs.pop(key, None)
+            return None
+
+        early_completion = None
+        accepted = False
+
+        def completed(rec, code):
+            nonlocal early_completion
+            if canceled():
+                return
+            if accepted:
+                # A very short stream can finish before the start is delivered.
+                # Keep its file/outcome checks off wx in that case as well.
+                threading.Thread(target=self._on_recording_finished, args=(rec, code),
+                                 name="Recording completion report", daemon=True).start()
+            else:
+                early_completion = rec, code
+
+        def finish(rec=None, error=None, settled=None):
+            nonlocal accepted
+            if not current() and rec is not None:
+                # Cancellation may arrive after FFmpeg starts but before the
+                # GUI accepts it. Release the slot before a replacement tries.
+                def discard():
+                    try:
+                        self.recorder.stop(rec.id, wait=True)
+                    finally:
+                        wx.CallAfter(finish, settled=settled)
+                threading.Thread(target=discard, name="Canceled recording cleanup", daemon=True).start()
+                return
+
+            if settled is not None:
+                if lanes.get(key) is settled:
+                    lanes.pop(key)
+                settled.set_result(None)
+            latest = current()
+            if latest:
+                pending.pop(key)
+            if key not in pending and key not in lanes:
+                IPTVClient._complete_recording_handoff(self, key, channel, name,
+                                                       None if early_completion else rec)
+            if not latest:
+                if settled is not None and not getattr(self, "_closing_application", False):
+                    self._sync_internal_player_record_state()
+                    IPTVClient._recording_work_released(self)
+                return
+            accepted = rec is not None
+            self._sync_internal_player_record_state()
+            if error is not None:
+                IPTVClient._recording_work_released(self)
+                self._show_or_queue_message_box(error, _("Recording Error"), wx.OK | wx.ICON_ERROR)
+            elif early_completion:
+                self._note_recording_started()
+                completed(*early_completion)
+            elif rec is not None:
+                self._announce_live_recording(rec, name, fmt, media)
+
+        def prepare():
+            if canceled():
+                return
             try:
-                if share:
-                    # libVLC closes the player's connection on its own thread, and
-                    # the provider still counts it for a moment after that.
-                    _wait_for_player_stop(player_stopped)
-                    catchup_direct.settle_media_session()
-                local = getattr(self, '_buffer_probe_input', None)
-                probe_url, probe_headers = local(url, headers) if callable(local) else (url, headers)
-                choice = self._recording_audio_choice(probe_url, probe_headers, intent) if intent else None
-                if share and intent:
-                    catchup_direct.settle_media_session()  # ...and the track probe's
+                url = self._resolve_live_url(channel)
+            except ProviderError as err:
+                error = _("Provider error: {error}").format(error=err)
             except Exception as err:
-                # Without this the key stayed in `pending` for the rest of the
-                # session: every later press said it was stopping and nothing
-                # recorded, and the shared player was never resumed.
-                LOG.exception("Recording track probe failed")
-                wx.CallAfter(abandon, err)
+                error = _("Could not resolve stream URL:\n{error}").format(error=err)
+            else:
+                error = None if url else _("Could not find a stream URL for this channel.")
+            if not canceled() and not error:
+                try:
+                    directory = get_recordings_dir(config)
+                except Exception as err:
+                    error = _("Could not start recording:\n{error}").format(error=err)
+            if canceled():
                 return
-            wx.CallAfter(finish, choice)
+            if error:
+                wx.CallAfter(finish, error=error)
+            elif prior is None:
+                wx.CallAfter(start, url, directory)
+            else:
+                def resume_preparation(_previous):
+                    if not canceled():
+                        wx.CallAfter(start, url, directory)
+                prior.add_done_callback(resume_preparation)
 
-        def abandon(err):
-            if key not in pending:
+        def start(url, directory):
+            if not current():
                 return
-            pending.discard(key)
-            if share:
-                self._resume_direct_playback(channel, player_shown)
-            message_box(_("Could not start recording:\n{error}").format(error=err),
-                        _("Recording"), wx.OK | wx.ICON_ERROR)
-            self._sync_internal_player_record_state()
-
-        def finish(choice):
-            if key not in pending:
-                # Record was pressed again: canceled before it began.
-                if share:
-                    self._resume_direct_playback(channel, player_shown)
+            try:
+                state = handoff()
+                share = state is not None or self._player_is_showing(channel)
+                lookup = getattr(self, "_buffer_source", None)
+                if callable(lookup) and lookup(url, headers) is not None:
+                    share = False
+                if IPTVClient._single_stream_provider_busy(self, url, include_player=not share):
+                    finish(error=IPTVClient._single_stream_provider_refusal(self))
+                    return
+                if share and state is None:
+                    frame = self._internal_player_frame
+                    shown = bool(frame.IsShown())
+                    stopped = frame.stop(manual=True)
+                    portal = getattr(self, "_portal_playback_worker", None)
+                    portal_version = portal.version if portal is not None else None
+                    state = handoffs[key] = _RecordingPlayerHandoff(
+                        frame, getattr(frame, "_vlc_generation", 0), shown, stopped, url,
+                        portal_version, getattr(self, "_continuation_request", 0))
+                retiring = IPTVClient._retire_media_probes(self, channel)
+            except Exception as err:
+                finish(error=_("Could not start recording:\n{error}").format(error=err))
                 return
-            pending.discard(key)
-            self._start_live_recording(key, url, name, fmt, headers, out_dir, choice,
-                                       share_with=channel if share else None,
-                                       player_shown=player_shown, media=media, channel=channel)
-            self._sync_internal_player_record_state()
+            settled = lanes[key] = concurrent.futures.Future()
 
-        threading.Thread(target=probe, daemon=True).start()
+            def capture():
+                rec = None
+                error = None
+                try:
+                    if retiring is not None:
+                        retiring.result()
+                    if state is not None:
+                        _wait_for_player_stop(state.stopped)
+                        catchup_direct.settle_media_session()
+                    if not canceled():
+                        choice = None
+                        if intent:
+                            local = getattr(self, "_buffer_probe_input", None)
+                            probe_url, probe_headers = local(url, headers) if callable(local) else (url, headers)
+                            choice = self._recording_audio_choice(probe_url, probe_headers, intent)
+                            if share:
+                                catchup_direct.settle_media_session()
+                        if not canceled():
+                            track, count = choice or (None, 0)
+                            rec = self.recorder.start(
+                                url, name, fmt, headers, directory, key=key, on_finish=on_finish,
+                                metadata={"channel_name": name, "channel": channel},
+                                audio_track=track, audio_track_count=count, share_with_player=share,
+                                connection_key=single_stream_provider_key(url), canceled=canceled,
+                            )
+                except Exception as err:
+                    if not canceled():
+                        LOG.exception("Could not start manual recording")
+                        error = _("Could not start recording:\n{error}").format(error=err)
+                if canceled() and rec is not None:
+                    try:
+                        self.recorder.stop(rec.id, wait=True)
+                    finally:
+                        rec = None
+                        wx.CallAfter(finish, rec, error, settled)
+                    return
+                wx.CallAfter(finish, rec, error, settled)
 
-    def _start_live_recording(self, key, url, name, fmt, headers, out_dir, audio_choice,
-                              share_with=None, player_shown=False,
-                              media=media_type.MEDIA_UNKNOWN, channel=None):
-        """UI thread: start one live recording and say where it is going.
+            def on_finish(rec, code):
+                if canceled():
+                    if getattr(self, "_shutdown_after_recordings", False):
+                        wx.CallAfter(IPTVClient._recording_work_released, self)
+                elif accepted:
+                    self._on_recording_finished(rec, code)
+                else:
+                    wx.CallAfter(completed, rec, code)
 
-        ``share_with`` is the channel the built-in player was showing: the
-        player then watches this recording's copy of the stream instead of
-        keeping a second connection to the provider open. ``media`` is the
-        detected stream type, announced when it is audio-only.
-        """
-        audio_track, audio_count = audio_choice if audio_choice else (None, 0)
+            try:
+                threading.Thread(target=capture, name="Manual recording start", daemon=True).start()
+            except RuntimeError as err:
+                finish(error=_("Could not start recording:\n{error}").format(error=err), settled=settled)
+
         try:
-            rec = self.recorder.start(
-                url, name, fmt, headers, out_dir,
-                key=key, on_finish=self._on_recording_finished,
-                metadata={"channel_name": name, "channel": dict(channel or {})},
-                audio_track=audio_track, audio_track_count=audio_count,
-                share_with_player=share_with is not None,
-                connection_key=single_stream_provider_key(url),
-            )
-        except Exception as err:
-            message_box(_("Could not start recording:\n{error}").format(error=err),
-                          _("Recording Error"), wx.OK | wx.ICON_ERROR)
-            if share_with is not None:
-                self._resume_direct_playback(share_with, player_shown)
+            threading.Thread(target=prepare, name="Manual recording preparation", daemon=True).start()
+        except RuntimeError as err:
+            finish(error=_("Could not start recording:\n{error}").format(error=err))
+
+    def _recording_handoff_is_current(self, state):
+        frame = state.frame
+        portal = getattr(self, "_portal_playback_worker", None)
+        return (not getattr(self, "_closing_application", False)
+                and frame is getattr(self, "_internal_player_frame", None)
+                and not getattr(frame, "_destroyed", False)
+                and state.generation == getattr(frame, "_vlc_generation", 0)
+                and getattr(self, "_playback_request", None) is None
+                and state.launch_generation == getattr(self, "_continuation_request", 0)
+                and state.portal_version == (portal.version if portal is not None else None))
+
+    def _complete_recording_handoff(self, key, channel, name, rec=None):
+        state = self._recording_player_handoffs.pop(key, None)
+        if not state or not IPTVClient._recording_handoff_is_current(self, state):
             return
+        shown, url = state.shown, state.url
         relay = getattr(rec, "relay", None)
-        if share_with is not None and relay is not None:
+        if relay is not None:
             shared = getattr(self, "_shared_recordings", None)
             if shared is None:
                 shared = self._shared_recordings = {}
-            shared[rec.id] = {"channel": share_with, "url": relay.url, "shown": player_shown}
-            self._launch_stream(relay.url, name, stream_kind="live", channel=share_with,
-                                show_internal_player=player_shown, focus_player=False)
+            shared[rec.id] = {"channel": channel, "url": relay.url, "shown": shown}
+            url = relay.url
+        self._launch_stream(url, name, stream_kind="live", channel=channel,
+                            show_internal_player=shown, focus_player=False)
+
+    def _announce_live_recording(self, rec, name, fmt, media):
         self._note_recording_started()
         if media == media_type.MEDIA_AUDIO:
             # The format was resolved from the audio preference: say what the
@@ -3824,15 +4060,18 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             started_text = _("Audio-only stream detected. Recording started ({fmt}):\n{path}")
         else:
             started_text = _("Recording started ({fmt}):\n{path}")
-        message_box(
-            started_text.format(
-                fmt=self._recording_format_label(fmt), path=rec.out_path),
-            _("Recording"), wx.OK | wx.ICON_INFORMATION)
+        message = started_text.format(fmt=self._recording_format_label(fmt), path=rec.out_path)
+        if getattr(self, "config", {}).get("recording_success_notification") in ("speech", "history"):
+            RecordingReportsMixin._report_recording_success(self, message, _("Recording"),
+                                                           _("Recording") + ": " + name)
+        else:
+            self._show_or_queue_message_box(message, _("Recording"), wx.OK | wx.ICON_INFORMATION)
 
     def _player_is_showing(self, channel: Dict[str, str]) -> bool:
         """True while the built-in player is playing this live channel."""
         current = getattr(self, "_internal_player_channel", None)
-        if (not current or not channel
+        frame = getattr(self, "_internal_player_frame", None)
+        if (not current or not channel or getattr(frame, "_manual_stop", False)
                 or getattr(self, "_internal_player_stream_kind", "live") != "live"
                 or not self._internal_player_has_media()):
             return False
@@ -3854,33 +4093,30 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 or getattr(frame, "_manual_stop", False)):
             return
         player_stopped = frame.stop(manual=True)
+        generation = getattr(frame, "_vlc_generation", 0)
+        portal = getattr(self, "_portal_playback_worker", None)
+        state = _RecordingPlayerHandoff(
+            frame, generation, shared["shown"], player_stopped, shared["url"],
+            portal.version if portal is not None else None, getattr(self, "_continuation_request", 0))
+        channel = shared["channel"]
+
+        def ready(url):
+            if url and IPTVClient._recording_handoff_is_current(self, state):
+                self._launch_stream(url, self._channel_display_name(channel), stream_kind="live",
+                                    channel=channel, show_internal_player=shared["shown"],
+                                    focus_player=False)
 
         def resume():
             _wait_for_player_stop(player_stopped)
             catchup_direct.settle_media_session()
-            wx.CallAfter(self._resume_direct_playback, shared["channel"],
-                         shared["shown"], shared["url"])
+            try:
+                url = self._resolve_live_url(channel)
+            except Exception:
+                LOG.debug("Could not resolve live stream after recording", exc_info=True)
+            else:
+                wx.CallAfter(ready, url)
 
         threading.Thread(target=resume, daemon=True).start()
-
-    def _resume_direct_playback(self, channel: Dict[str, str], shown: bool,
-                                expected_url: Optional[str] = None) -> None:
-        """UI thread: play ``channel`` straight from the provider again."""
-        frame = getattr(self, "_internal_player_frame", None)
-        if (frame is None or getattr(frame, "_destroyed", False)
-                or getattr(self, "_suppress_recording_notifications", False)):
-            return
-        if expected_url is not None and getattr(frame, "_current_url", None) != expected_url:
-            return  # something else was started meanwhile
-        try:
-            url = self._resolve_live_url(channel)
-        except Exception:
-            LOG.debug("IPTVClient._resume_direct_playback: could not resolve", exc_info=True)
-            return
-        if url:
-            self._launch_stream(url, self._channel_display_name(channel), stream_kind="live",
-                                channel=channel, show_internal_player=shown,
-                                focus_player=False)
 
     def _recording_audio_intent(self, channel: Dict[str, str], *, from_player: bool = True):
         """How a recording of ``channel`` picks its audio track, or None.
@@ -3951,7 +4187,14 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
 
     def _stop_recording_for_channel(self, channel: Dict[str, str]):
         key = self._channel_record_key(channel)
-        if self.recorder.stop_key(key):
+        request = getattr(self, "_pending_recording_starts", {}).pop(key, None)
+        if request is not None:
+            request.set()
+            if key not in self._recording_start_lanes:
+                IPTVClient._complete_recording_handoff(self, key, channel, self._channel_display_name(channel))
+            self._sync_internal_player_record_state()
+            IPTVClient._recording_work_released(self)
+        if request is not None or self.recorder.stop_key(key):
             message_box(_("Stopping recording for {name}...").format(
                 name=self._channel_display_name(channel)),
                 _("Recording"), wx.OK | wx.ICON_INFORMATION)
@@ -3961,9 +4204,11 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
 
     def _stop_selected_recording(self, *_args):
         channel = self._selected_channel()
-        if channel and self.recorder.is_recording(self._channel_record_key(channel)):
-            self._stop_recording_for_channel(channel)
-            return
+        if channel:
+            key = self._channel_record_key(channel)
+            if key in getattr(self, "_pending_recording_starts", {}) or self.recorder.is_recording(key):
+                self._stop_recording_for_channel(channel)
+                return
         # Fall back: if exactly one recording is active, stop it.
         active = self.recorder.list_active()
         if len(active) == 1:
@@ -3976,7 +4221,17 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             self._stop_all_recordings()
 
     def _stop_all_recordings(self, *_args):
-        count = self.recorder.stop_all()
+        pending = getattr(self, "_pending_recording_starts", {})
+        count = len(pending)
+        channel = getattr(self, "_internal_player_channel", None)
+        for key, request in pending.items():
+            request.set()
+            if channel and key not in self._recording_start_lanes and key == self._channel_record_key(channel):
+                IPTVClient._complete_recording_handoff(self, key, channel, self._channel_display_name(channel))
+        pending.clear()
+        self._sync_internal_player_record_state()
+        count += self.recorder.stop_all()
+        IPTVClient._recording_work_released(self)
         if count:
             message_box(_("Stopping {count} recording(s)...").format(count=count),
                           _("Recording"), wx.OK | wx.ICON_INFORMATION)
@@ -3987,26 +4242,35 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
     # ------------------------------------------------------------------ #
     # Shut down the computer when recording is finished                  #
     # ------------------------------------------------------------------ #
-    def _set_shutdown_after_recordings(self, enabled: bool):
-        self._shutdown_after_recordings = bool(enabled)
+    def _set_shutdown_after_recordings(self, enabled: bool) -> bool:
+        if not enabled:
+            self._shutdown_after_recordings = False
+        self.config["shutdown_after_recordings"] = bool(enabled)
+        try:
+            saved = bool(save_config(self.config))
+        except OSError:
+            LOG.exception("Could not save the recording shutdown setting")
+            saved = False
+        self._shutdown_after_recordings = bool(enabled) and saved
         self.config["shutdown_after_recordings"] = self._shutdown_after_recordings
-        save_config(self.config)
         item = getattr(self, "_shutdown_after_item", None)
         if item is not None:
             try:
                 item.Check(self._shutdown_after_recordings)
             except Exception:
                 LOG.debug("IPTVClient._set_shutdown_after_recordings: ignored exception", exc_info=True)
-        if not self._shutdown_after_recordings:
+        if self._shutdown_after_recordings:
+            # Adopt active and queued work; an idle machine waits for the next recording.
+            self._recorded_since_shutdown_armed = any(IPTVClient._shutdown_recording_work(self))
+        else:
             self._recorded_since_shutdown_armed = False
-            return
-        # Switching this on while something is already recording or queued means
-        # that work is what we wait for. Switching it on with nothing running waits
-        # for the next recording to start, so the machine does not power off now.
-        scheduler = getattr(self, "dvr_scheduler", None)
-        jobs = scheduler.list_jobs(include_done=False) if scheduler is not None else []
-        self._recorded_since_shutdown_armed = bool(
-            self.recorder.list_active() or power.pending_job_count(jobs))
+            if getattr(self, "_shutdown_dialog", None) is not None:
+                self._destroy_shutdown_dialog()
+        if not saved:
+            message_box(
+                _("The settings could not be saved. Check the free space and write permissions, then try again."),
+                _("Shut Down After Recordings"), wx.OK | wx.ICON_ERROR)
+        return saved
 
     def _on_toggle_shutdown_after_recordings(self, event):
         item = getattr(self, "_shutdown_after_item", None)
@@ -4046,23 +4310,38 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             manager.refresh()
         if self._shutdown_after_recordings:
             self._recorded_since_shutdown_armed = True
+            if getattr(self, "_shutdown_dialog", None) is not None:
+                wx.CallAfter(self._maybe_shutdown_after_recordings)
+
+    def _shutdown_recording_work(self):
+        scheduler = getattr(self, "dvr_scheduler", None)
+        jobs = scheduler.list_jobs(include_done=False) if scheduler is not None else []
+        preparing = any(getattr(self, name, None) for name in (
+            "_pending_recording_starts", "_recording_start_lanes",
+            "_pending_catchup_probes", "_pending_catchup_starts",
+            "_catchup_retry_state", "_catchup_downloads",
+        )) or any(name.startswith("catchup-address:") for name in getattr(self, "_background_operations", ()))
+        return self.recorder.has_unsettled_recordings(), power.pending_job_count(jobs) + int(preparing)
+
+    def _shutdown_ready_after_recordings(self):
+        if not self._shutdown_after_recordings or getattr(self, "_suppress_recording_notifications", False):
+            return False
+        active, pending = IPTVClient._shutdown_recording_work(self)
+        return power.should_shutdown(armed=True, recorded_something=self._recorded_since_shutdown_armed,
+                                     active_recordings=active, pending_jobs=pending)
 
     def _maybe_shutdown_after_recordings(self):
         """Start the shutdown countdown if nothing is recording or queued."""
-        if not self._shutdown_after_recordings or self._shutdown_dialog is not None:
-            return
-        if getattr(self, "_suppress_recording_notifications", False):
-            return  # the app is exiting; that is not what this option is for
-        scheduler = getattr(self, "dvr_scheduler", None)
-        jobs = scheduler.list_jobs(include_done=False) if scheduler is not None else []
-        if not power.should_shutdown(
-            armed=self._shutdown_after_recordings,
-            recorded_something=self._recorded_since_shutdown_armed,
-            active_recordings=len(self.recorder.list_active()),
-            pending_jobs=power.pending_job_count(jobs),
-        ):
-            return
-        self._begin_shutdown_countdown()
+        ready = IPTVClient._shutdown_ready_after_recordings(self)
+        if self._shutdown_dialog is not None:
+            if not ready:
+                self._destroy_shutdown_dialog()
+        elif ready:
+            self._begin_shutdown_countdown()
+
+    def _recording_work_released(self):
+        if getattr(self, "_shutdown_after_recordings", False):
+            self._maybe_shutdown_after_recordings()
 
     def _begin_shutdown_countdown(self):
         LOG.info("Recordings finished; starting the shutdown countdown")
@@ -4089,14 +4368,26 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         self._destroy_shutdown_dialog()
         # The option goes off with the cancel: leaving it armed would spring the
         # same countdown on the user again at the end of the next recording.
-        self._set_shutdown_after_recordings(False)
+        if not self._set_shutdown_after_recordings(False):
+            return
         message_box(
             _("Shutdown canceled. Automatic shutdown after recordings is now off."),
             _("Shut Down After Recordings"), wx.OK | wx.ICON_INFORMATION)
 
     def _shutdown_computer_now(self):
+        if self._shutdown_dialog is None:
+            return
         self._destroy_shutdown_dialog()
-        self._set_shutdown_after_recordings(False)
+        if not IPTVClient._shutdown_ready_after_recordings(self):
+            return
+        if not self._set_shutdown_after_recordings(False):
+            return
+        # Saving the one-shot setting can take time while the recorder and
+        # scheduler continue to run. Check again before asking the OS to stop.
+        if any(IPTVClient._shutdown_recording_work(self)):
+            if self._set_shutdown_after_recordings(True):
+                self._recorded_since_shutdown_armed = True
+            return
         try:
             power.shutdown_computer()
         except Exception as err:
@@ -4110,44 +4401,27 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         wx.CallAfter(self.Close, True)
 
     def _release_recordings_on_exit(self):
-        """Stop every recording before shutdown, including its FFmpeg process.
-
-        A process left behind can keep a provider's only stream slot occupied.  On
-        the next launch the durable DVR job is then re-armed and collides with that
-        orphan, producing a misleading second failed recording.  Give FFmpeg a
-        short chance to finalize cleanly, then terminate it so closing the app never
-        requires Task Manager intervention.
-        """
+        """Let the recorder finish its callbacks before destroying wx objects."""
         self._suppress_recording_notifications = True
-        active = self.recorder.list_active()
-        # Waiting for FFmpeg to finalize takes 5 s + 15 s + 15 s per recording.
-        # It used to happen on the GUI thread, so the still-visible window froze
-        # for up to half a minute ("Not Responding") with no way to tell what
-        # was happening. The wait now pumps the event loop: the recordings are
-        # finalized the same way, and the window stays alive and readable.
-        self.recorder.stop_all(wait=False, detach=True)
-        deadline = time.time() + 90
-        while self.recorder.list_active() and time.time() < deadline:
-            wx.Yield()
-            time.sleep(0.05)
-        scheduler = getattr(self, "dvr_scheduler", None)
-        if scheduler is None:
-            return
-        for rec in active:
+        scheduler = getattr(self, 'dvr_scheduler', None)
+        if scheduler is not None:
+            scheduler.stop()
+
+        def finish():
+            if scheduler is not None:
+                scheduler.stop(wait=True, timeout=None)
+            wx.CallAfter(self._finish_application_exit)
+
+        if self.recorder.begin_shutdown(finish):
             try:
-                job_id = rec.metadata.get("dvr_job_id")
-            except Exception:
-                job_id = None
-            if not job_id:
-                continue
-            note = ("Stopped because the app exited; ffmpeg had to be terminated."
-                    if rec.detached else "Stopped because the app exited.")
-            try:
-                scheduler.mark_finished(str(job_id), success=False,
-                                        output_path=rec.out_path, message=note)
-            except Exception:
-                LOG.debug("IPTVClient._release_recordings_on_exit: ignored exception",
-                          exc_info=True)
+                self._show_playing_info(_("Finishing recordings before exit…"))
+            except RuntimeError:
+                LOG.debug("The shutdown status window is no longer available", exc_info=True)
+            return True
+        if scheduler is not None:
+            threading.Thread(target=finish, daemon=True, name='DVR shutdown').start()
+            return True
+        return False
 
     # -------------------------------------------------------------- #
     # Modal-box-safe notifications                                    #
@@ -4270,17 +4544,27 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         return fmt, media, source
 
     def _open_recordings_folder(self, *_args):
-        path = get_recordings_dir(self.config)
-        try:
+        from background_tasks import start_operation
+
+        config = {"recordings_dir": self.config.get("recordings_dir", "")}
+
+        def open_folder():
+            path = get_recordings_dir(config)
+            if getattr(self, "_closing_application", False):
+                return
             if platform.system() == "Windows":
                 os.startfile(path)  # type: ignore[attr-defined]
             elif platform.system() == "Darwin":
                 subprocess.Popen(["open", path])
             else:
                 subprocess.Popen(["xdg-open", path])
-        except Exception as err:
-            message_box(_("Could not open folder:\n{error}").format(error=err),
-                          _("Recordings"), wx.OK | wx.ICON_ERROR)
+
+        def completed(_result, error):
+            if error is not None and not getattr(self, "_closing_application", False):
+                message_box(_("Could not open folder:\n{error}").format(error=error),
+                            _("Recordings"), wx.OK | wx.ICON_ERROR)
+
+        start_operation(self, "open-recordings-folder", open_folder, completed, wx.CallAfter)
 
     def _open_logs_folder(self, *_args):
         path = get_logs_dir()
@@ -4342,8 +4626,9 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                       _("Diagnostic Information"), wx.OK | wx.ICON_INFORMATION)
 
     def _choose_recordings_folder(self, *_args):
-        current = get_recordings_dir(self.config)
-        dlg = wx.DirDialog(self, _("Set download folder"), defaultPath=current)
+        # A native dialog may synchronously open its explicit initial path.
+        # Let the OS choose the starting folder so an offline share can be replaced.
+        dlg = wx.DirDialog(self, _("Set download folder"))
         try:
             if dlg.ShowModal() == wx.ID_OK:
                 self.config["recordings_dir"] = dlg.GetPath()
@@ -4420,7 +4705,12 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
 
     def _probe_channel_media_now(self, channel) -> None:
         """Start a worker-thread probe unless the type is known or in flight."""
-        if not channel:
+        if (not channel or getattr(self, "_closing_application", False)
+                or getattr(self, "_pending_recording_starts", None)
+                or getattr(self, "_playback_request", None) is not None):
+            return
+        retiring = getattr(self, "_retiring_media_probes", None)
+        if retiring is not None and not retiring.done():
             return
         buffers = getattr(self, '_live_buffers', None)
         if getattr(self, '_live_buffer_pending', False) or (buffers is not None and buffers.owns_url(channel.get('url', ''))):
@@ -4450,54 +4740,70 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             # The provider's one media connection is in use; probing would
             # steal it. The channel stays unclassified (existing behaviour).
             return
-        self._media_probe_inflight.add(identity)
+        attempt = concurrent.futures.Future()
+        with self._media_probe_lock:
+            self._media_probe_inflight[identity] = attempt
         LOG.info("Probing media type for %s", self._channel_display_name(channel))
-        threading.Thread(
-            target=self._probe_channel_media_worker,
-            args=(dict(channel), identity, fetch_url, url_headers),
-            daemon=True,
-        ).start()
+        try:
+            threading.Thread(
+                target=self._probe_channel_media_worker,
+                args=(dict(channel), identity, fetch_url, url_headers, attempt),
+                daemon=True,
+            ).start()
+        except RuntimeError:
+            with self._media_probe_lock:
+                if self._media_probe_inflight.get(identity) is attempt:
+                    del self._media_probe_inflight[identity]
+            LOG.exception("Could not start media-type probe")
 
-    def _probe_channel_media_worker(self, channel, identity, url, url_headers) -> None:
+    def _probe_channel_media_worker(self, channel, identity, url, url_headers, attempt) -> None:
         """Worker thread: classify one stream, then cache the result."""
         from recorder import probe_media_type
         headers = channel_http_headers(channel)
         media = media_type.MEDIA_UNKNOWN
 
         def _register(proc):
-            # If a session preempted this probe between the check above and
-            # the Popen, kill it immediately: never hold the slot unowned.
-            proc.probe_url = url  # for note_media_released when preempted
-            if identity in self._media_probe_inflight:
-                self._media_probe_procs[identity] = proc
-            else:
-                try:
-                    proc.kill()
-                except Exception:
-                    LOG.debug("_register: preempted probe kill failed", exc_info=True)
+            # A retired attempt passes the handle to the retirement worker
+            # without republishing it as an active probe.
+            proc.probe_url = url
+            with self._media_probe_lock:
+                if self._media_probe_inflight.get(identity) is attempt:
+                    self._media_probe_procs[identity] = proc
+            attempt.set_result(proc)
 
         try:
             # Re-check the slot immediately before opening the stream, and
             # bail if a user-initiated session preempted this probe while it
             # queued: the probe must never steal a one-stream provider's slot.
-            if (identity in self._media_probe_inflight
+            if (not getattr(self, "_closing_application", False)
                     and not getattr(self, '_live_buffer_pending', False)
                     and not (getattr(self, '_live_buffers', None) is not None and self._live_buffers.owns_url(url))
                     and not self._internal_player_has_media()
                     and not IPTVClient._single_stream_provider_busy(self, url)):
-                media = probe_media_type(url, merge_headers(headers, url_headers),
-                                         on_popen=_register)
+                with self._media_probe_lock:
+                    launch = attempt.set_running_or_notify_cancel()
+                if launch:
+                    media = probe_media_type(url, merge_headers(headers, url_headers),
+                                             on_popen=_register)
         except Exception:
             LOG.debug("IPTVClient._probe_channel_media_worker: ignored exception",
                       exc_info=True)
         finally:
-            self._media_probe_inflight.discard(identity)
-            if self._media_probe_procs.pop(identity, None) is not None:
-                catchup_direct.note_media_released(url)
+            with self._media_probe_lock:
+                owned = self._media_probe_inflight.get(identity) is attempt
+                if not attempt.done():
+                    attempt.set_result(None)
+                if owned:
+                    del self._media_probe_inflight[identity]
+                    if self._media_probe_procs.pop(identity, None) is not None:
+                        catchup_direct.note_media_released(url)
+                    if media != media_type.MEDIA_UNKNOWN:
+                        self._media_type_cache.store(identity, channel.get("url", ""),
+                                                     media, media_type.SOURCE_PROBE)
+        if not owned:
+            return
         name = self._channel_display_name(channel)
         if media != media_type.MEDIA_UNKNOWN:
-            self._media_type_cache.store(identity, channel.get("url", ""),
-                                         media, media_type.SOURCE_PROBE)
             LOG.info("Media-type probe: %s is an %s stream", name,
                      "audio-only" if media == media_type.MEDIA_AUDIO else "video")
         else:
@@ -4516,18 +4822,67 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         """
         # Every probe goes, not only this channel's: another channel's probe
         # may hold a connection on the same provider the session needs.
-        self._media_probe_inflight.clear()
-        procs, self._media_probe_procs = self._media_probe_procs, {}
-        for proc in procs.values():
-            if proc is None or proc.poll() is not None:
-                continue
-            LOG.info("Preempting media-type probe for %s",
-                     self._channel_display_name(channel))
+        barrier = IPTVClient._retire_media_probes(self, channel)
+        if barrier is not None:
+            barrier.result()
+
+    def _retire_media_probes(self, channel):
+        """Share probe retirement across playback and recording requests."""
+        lock = getattr(self, "_media_probe_lock", None)
+        if lock is None:
+            # Callers with no probe state have nothing to retire.
+            previous = getattr(self, "_retiring_media_probes", None)
+            return previous if previous is not None and not previous.done() else None
+
+        with lock:
+            # Between starting and registering FFmpeg, keep its future so the
+            # retirement worker waits for the handle before releasing the slot.
+            procs, self._media_probe_procs = self._media_probe_procs, {}
+            pending = tuple(attempt for identity, attempt in self._media_probe_inflight.items()
+                            if not attempt.cancel() and identity not in procs)
+            self._media_probe_inflight.clear()
+            probes = (*procs.values(), *pending)
+            previous = getattr(self, "_retiring_media_probes", None)
+            if previous is not None and previous.done():
+                previous = None
+            if not probes:
+                return previous
+            retiring = self._retiring_media_probes = concurrent.futures.Future()
+
+            def release():
+                try:
+                    try:
+                        if previous is not None:
+                            previous.result()
+                    finally:
+                        IPTVClient._stop_media_probes(self, channel, probes)
+                except Exception as error:
+                    retiring.set_exception(error)
+                else:
+                    retiring.set_result(None)
+
             try:
-                proc.kill()
-                proc.wait(timeout=5)
-            except Exception:
-                LOG.debug("_terminate_media_probe: ignored exception", exc_info=True)
+                threading.Thread(target=release, name="Media probe release", daemon=True).start()
+            except RuntimeError:
+                # Keep the detached handles for the next attempt.
+                self._retiring_media_probes = previous
+                self._media_probe_procs.update((object(), probe) for probe in probes)
+                raise
+        return retiring
+
+    def _stop_media_probes(self, channel, procs):
+        for proc in procs:
+            if isinstance(proc, concurrent.futures.Future):
+                proc = proc.result()
+            if proc is None:
+                continue
+            if proc.poll() is None:
+                LOG.info("Preempting media-type probe for %s", self._channel_display_name(channel))
+                try:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                except Exception:
+                    LOG.debug("_terminate_media_probe: ignored exception", exc_info=True)
             # Recorded here, not only in the worker: the session that preempted
             # the probe opens its stream before the worker thread gets to run.
             catchup_direct.note_media_released(getattr(proc, "probe_url", ""))
@@ -4563,12 +4918,29 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             return ""
 
     def _show_recording_problem_times(self, _event=None) -> None:
-        log_path = self._latest_recording_log()
-        problems = recorder.recording_problem_times(log_path)
+        from background_tasks import start_operation
+        def read():
+            log_path = self._latest_recording_log()
+            return os.path.splitext(os.path.basename(log_path))[0], recorder.recording_problem_times(log_path)
+        def done(result, error):
+            if error:
+                message_box(str(error), _("Recording Problem Times"), wx.OK | wx.ICON_ERROR, parent=self)
+            else:
+                self._present_recording_problems(result[0], result[1])
+        start_operation(self, "latest-recording-problems", read, done, wx.CallAfter)
+
+    def _choose_recording_position(self, parent, title, problems):
+        from modal_guard import show_modal
+        dialog = RecordingProblemTimesDialog(parent, title, problems, seek=True)
+        try:
+            return dialog.position_ms if show_modal(dialog) == wx.ID_OK else None
+        finally:
+            dialog.Destroy()
+
+    def _present_recording_problems(self, title, problems):
         dlg = RecordingProblemTimesDialog(
             self,
-            title=(os.path.splitext(os.path.basename(log_path))[0]
-                   if log_path else _("Recordings")),
+            title=title or _("Recordings"),
             problems=problems,
         )
         try:
@@ -4591,6 +4963,8 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         menu.Bind(wx.EVT_MENU, self._show_recording_storage, storage_item)
         monitor_item = menu.Append(wx.ID_ANY, _("Recording Space Monitor..."))
         menu.Bind(wx.EVT_MENU, self._configure_space_monitor, monitor_item)
+        notice = menu.Append(wx.ID_ANY, _("Recording Notifications..."))
+        menu.Bind(wx.EVT_MENU, self._configure_recording_notices, notice)
         library_item = menu.Append(wx.ID_ANY, _("Recording Library..."))
         menu.Bind(wx.EVT_MENU, self._show_recording_library, library_item)
         import recording_limits_ui
@@ -4677,6 +5051,10 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             dlg.ShowModal()
         finally:
             dlg.Destroy()
+
+    def _report_issue(self, _event=None):
+        """Help > Report an issue on GitHub."""
+        report_issue(self)
 
     def _show_changelog_dialog(self, _event=None):
         """Help > What's New: browse the release history bundled with the app."""
@@ -5549,6 +5927,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             wx.CallAfter(frame._on_toggle_pause)
 
     def _tray_stop_player(self):
+        IPTVClient._cancel_pending_portal_playback(self)
         close_buffer = getattr(self, '_close_live_buffer_player', None)
         if callable(close_buffer):
             close_buffer()
@@ -5691,6 +6070,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         self.play_selected()
 
     def _menu_stop_player(self, _=None):
+        IPTVClient._cancel_pending_portal_playback(self)
         close_buffer = getattr(self, '_close_live_buffer_player', None)
         if callable(close_buffer):
             close_buffer()
@@ -5740,6 +6120,10 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             event.Skip()
 
     def on_close(self, event):
+        if getattr(self, "_closing_application", False):
+            if event.CanVeto():
+                event.Veto()
+            return
         if (self.minimize_to_tray and not self._update_install_pending
                 and not self._exit_forced
                 and not self._exit_requested):
@@ -5758,6 +6142,16 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                     event.Veto()
                     return
                 pending_jobs = self._upcoming_dvr_jobs()
+                if self.recorder.has_active():
+                    active = self.recorder.list_active()
+                    titles = "\n".join(str(rec.title) for rec in active
+                                       if rec.id not in self._catchup_downloads)
+                    if titles and message_box(
+                            _("Exiting will stop these recordings:\n{titles}\n\nExit anyway?").format(titles=titles),
+                            _("Recordings in progress"), wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING) != wx.YES:
+                        self._exit_requested = False
+                        event.Veto()
+                        return
                 if pending_jobs:
                     # Include the local recording window with every title.  A title
                     # alone does not tell a screen-reader user which scheduled item
@@ -5801,6 +6195,14 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                         self._exit_requested = False
                         event.Veto()
                         return
+            self._closing_application = True
+            for request in getattr(self, "_pending_recording_starts", {}).values():
+                request.set()
+            getattr(self, "_pending_recording_starts", {}).clear()
+            self._suppress_recording_notifications = True
+            worker = getattr(self, "_portal_playback_worker", None)
+            if worker is not None:
+                worker.close()
             _gate = getattr(self, "_work_gate", None)
             if _gate is None:
                 _gate = self._work_gate = responsiveness.WorkGate()
@@ -5829,54 +6231,54 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             if callable(stop_reminders):
                 stop_reminders()
             try:
-                self._stop_dvr_scheduler(wait=True)
+                if self._release_recordings_on_exit():
+                    return
             except Exception:
                 LOG.debug("IPTVClient.on_close: ignored exception", exc_info=True)
+            IPTVClient._finish_application_exit(self)
+
+    def _finish_application_exit(self):
+        recording_power = getattr(self, "_recording_power", None)
+        if recording_power is not None:
+            recording_power.close()
+        shutdown_buffers = getattr(self, '_shutdown_live_buffers', None)
+        if callable(shutdown_buffers):
+            shutdown_buffers()
+        try:
+            self._subtitle_output_timer.Stop()
+            self._subtitle_session.cancel_session(stop_playback=True)
+        except Exception:
+            LOG.debug("IPTVClient.on_close: subtitle adapter close failed", exc_info=True)
+        try:
+            self._app_tts.close()
+        except Exception:
+            LOG.debug("IPTVClient.on_close: app TTS close failed", exc_info=True)
+        if self.caster:
+            self.caster.stop()
+        try:
+            # The proxy's FFmpeg converters are child processes: nothing
+            # else stopped them, so they outlived the app, kept the
+            # provider's stream slot and kept writing segments into their
+            # temp folder. The firewall rule the proxy added goes with them.
+            from stream_proxy import stop_proxy
+            stop_proxy()
+        except Exception:
+            LOG.debug("IPTVClient.on_close: proxy stop failed", exc_info=True)
+        if self.tray_icon:
             try:
-                self._release_recordings_on_exit()
+                self.tray_icon.RemoveIcon()
             except Exception:
                 LOG.debug("IPTVClient.on_close: ignored exception", exc_info=True)
-            recording_power = getattr(self, "_recording_power", None)
-            if recording_power is not None:
-                recording_power.close()
-            shutdown_buffers = getattr(self, '_shutdown_live_buffers', None)
-            if callable(shutdown_buffers):
-                shutdown_buffers()
+            self.tray_icon.Destroy()
+            self.tray_icon = None
+        frame = getattr(self, "_internal_player_frame", None)
+        if frame is not None:
             try:
-                self._subtitle_output_timer.Stop()
-                self._subtitle_session.cancel_session(stop_playback=True)
+                frame.Destroy()
             except Exception:
-                LOG.debug("IPTVClient.on_close: subtitle adapter close failed", exc_info=True)
-            try:
-                self._app_tts.close()
-            except Exception:
-                LOG.debug("IPTVClient.on_close: app TTS close failed", exc_info=True)
-            if self.caster:
-                self.caster.stop()
-            try:
-                # The proxy's FFmpeg converters are child processes: nothing
-                # else stopped them, so they outlived the app, kept the
-                # provider's stream slot and kept writing segments into their
-                # temp folder. The firewall rule the proxy added goes with them.
-                from stream_proxy import stop_proxy
-                stop_proxy()
-            except Exception:
-                LOG.debug("IPTVClient.on_close: proxy stop failed", exc_info=True)
-            if self.tray_icon:
-                try:
-                    self.tray_icon.RemoveIcon()
-                except Exception:
-                    LOG.debug("IPTVClient.on_close: ignored exception", exc_info=True)
-                self.tray_icon.Destroy()
-                self.tray_icon = None
-            frame = getattr(self, "_internal_player_frame", None)
-            if frame is not None:
-                try:
-                    frame.Destroy()
-                except Exception:
-                    LOG.debug("IPTVClient.on_close: ignored exception", exc_info=True)
-                self._internal_player_frame = None
-            self.Destroy()
+                LOG.debug("IPTVClient.on_close: ignored exception", exc_info=True)
+            self._internal_player_frame = None
+        self.Destroy()
 
     def _select_player(self, player):
         self.default_player = player
@@ -6316,7 +6718,18 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 self._maybe_autostart_epg_import()
                 return
 
-            self.group_list.Append(_("All Channels") + f" ({len(scoped_channels)})")
+            all_label = _("All Channels")
+            reserved_keys = {"All Channels", favorites.FAVORITES_GROUP}
+            reserved_labels = {all_label, _("Favorites")}
+
+            def category_path(group):
+                parts = _AccessibleCategoryTree._path_parts(group)
+                if parts[0] in reserved_labels:
+                    name = parts[0]
+                    parts[0] = ("category", name, f"{name} — {_('Playlist')}")
+                return parts
+
+            self.group_list.Append(all_label + f" ({len(scoped_channels)})")
             keys = ["All Channels"]
             favorite_channels = self._favorite_channels()
             if favorite_channels:
@@ -6359,13 +6772,13 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                     for group in sorted(groups):
                         self.group_list.Append(
                             f"{group} ({groups[group]})",
-                            tree_path=[provider_path] + _AccessibleCategoryTree._path_parts(group),
+                            tree_path=[provider_path] + category_path(group),
                         )
                         keys.append(("playlist-group", scope, group))
             else:
                 for grp in sorted(scoped_groups):
-                    self.group_list.Append(f"{grp} ({len(scoped_groups[grp])})")
-                    keys.append(grp)
+                    self.group_list.Append(f"{grp} ({len(scoped_groups[grp])})", tree_path=category_path(grp))
+                    keys.append(("category", grp) if grp in reserved_keys else grp)
             self._group_keys = keys
 
             # Restore the selection by key, not by label: the sentinel categories
@@ -6404,31 +6817,61 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             frame._save_resume_checkpoint(force=True)
         # All configured sources, independent of the current playlist filter.
         source_generation = self._playlist_load_token
-        channels = [dict(ch) for ch in self.all_channels]
-        channels.extend(dict(ch) for ch in playback_resume.playable_items(self.vod_groups))
-        for row in getattr(self, "displayed", []):
-            if isinstance(row, dict) and isinstance(row.get("data"), dict):
-                channels.append(dict(row["data"]))
+        # Playlist reloads replace these catalogues. Traverse them only when
+        # the dialog's worker needs to resolve an entry without a provider locator.
+        live, groups, displayed = self.all_channels, self.vod_groups, getattr(self, "displayed", ())
         clients = {pid: client for pid, client in self.provider_clients.items()
                    if isinstance(client, XtreamCodesClient)}
 
-        def save_entries(entries):
-            previous = self.config.get("playback_bookmarks", {})
-            self.config["playback_bookmarks"] = entries
-            try:
-                save_config(self.config)
-            except Exception:
-                self.config["playback_bookmarks"] = previous
-                raise
+        import recording_library
+        folder_config = dict(self.config)
+        local_keys = set(playback_resume.normalize(self.config.get('recording_playback_bookmarks')))
+        recorder = getattr(self, 'recorder', None)
+
+        def apply_entries(entries, store_key="playback_bookmarks"):
+            previous = self.config.get(store_key, {})
+            self.config[store_key] = entries
             # A playing item must not silently recreate a deliberately deleted
             # bookmark on its next timer tick. Tracking resumes at the next play.
-            if (frame is not None and getattr(frame, "_resume_key", "") in previous
+            if (frame is not None and getattr(frame, '_resume_store', 'playback_bookmarks') == store_key
+                    and getattr(frame, "_resume_key", "") in previous
                     and frame._resume_key not in entries):
                 frame._resume_key = ""
 
-        dialog = ContinueWatchingDialog(
-            self, self.config, save_entries,
-            lambda key, entries: playback_resume.resolve_current(key, entries, channels, clients))
+        def persist_entries(entries, store_key="playback_bookmarks"):
+            import options
+            # Worker-only durable write, merging the latest disk config under
+            # the existing save lock so unrelated settings cannot be reverted.
+            with options._SAVE_LOCK:
+                config = options.load_config()
+                config[store_key] = entries
+                if options._save_config_locked(config) is False:
+                    raise OSError(_("Could not save playback history changes."))
+
+        def save_entries(entries, store_key="playback_bookmarks"):
+            persist_entries(entries, store_key)
+            apply_entries(entries, store_key)
+
+        def writing(store_key, active):
+            if frame is not None and getattr(frame, '_resume_store', 'playback_bookmarks') == store_key:
+                frame._resume_history_write_pending = active
+
+        save_entries.persist = persist_entries
+        save_entries.applied = apply_entries
+        save_entries.writing = writing
+
+        def resolve(key, entries):
+            if key in local_keys:
+                active = recorder.pending_output_paths() if recorder else []
+                return recording_library.resolve_resume(key, entries, recording_library.folders(folder_config), active)
+            def catalogues():
+                from itertools import chain
+                return chain(live, playback_resume.playable_items(groups),
+                             (row["data"] for row in displayed if isinstance(row, dict)
+                              and isinstance(row.get("data"), dict)))
+            return playback_resume.resolve_current(key, entries, catalogues, clients)
+
+        dialog = ContinueWatchingDialog(self, self.config, save_entries, resolve)
         try:
             if show_modal(dialog) != wx.ID_OK:
                 return
@@ -6440,7 +6883,8 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                           "Reopen Continue Watching and try again."),
                         _("Continue Watching"), wx.OK | wx.ICON_INFORMATION)
             return
-        if saved_key not in playback_resume.normalize(self.config.get("playback_bookmarks")):
+        store_key = 'recording_playback_bookmarks' if item.get('local-recording') else 'playback_bookmarks'
+        if saved_key not in playback_resume.normalize(self.config.get(store_key)):
             return
         caster = getattr(self, "caster", None)
         if self.default_player not in {"Built-in Player", "player_Internal", "internal", "Internal"} or (
@@ -6458,6 +6902,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         if mode == self.view_mode:
             return
         self.view_mode = mode
+        self._vod_episode_request = None
         self._sync_view_menu()
         # Leaving a filter behind between modes is confusing; clear it.
         try:
@@ -6482,22 +6927,30 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 except Exception:
                     LOG.debug("IPTVClient._sync_view_menu: ignored exception", exc_info=True)
 
-    def _load_vod_catalog(self, *, supersede: bool = False):
+    def _invalidate_vod_catalog(self):
+        self._vod_load_token = getattr(self, "_vod_load_token", 0) + 1
+        self._vod_episode_request = None
+        self.vod_loading = False
+        self.vod_loaded = False
+        self.vod_groups = {}
+        self.vod_group_order = []
+        self.vod_current_group = None
+        self._vod_series_return_group = None
+
+    def _load_vod_catalog(self, *, supersede: bool = False, preserve_focus: bool = False):
         """Build the VOD catalogue in the background, then show it."""
-        if self.vod_loading:
-            if not supersede:
-                return
-            # A catalogue is already being built and its result belongs to the
-            # playlist that was loaded before this one: drop it and build the
-            # current one instead.
-            self._vod_load_token += 1
+        if self.vod_loading and not supersede:
+            return
+        IPTVClient._invalidate_vod_catalog(self)
         self.vod_loading = True
-        self._vod_load_token += 1
+        self._vod_preserve_focus = preserve_focus
         token = self._vod_load_token
 
         self.group_list.Freeze()
         try:
             self.group_list.Clear()
+            self._populate_token = getattr(self, "_populate_token", 0) + 1
+            self.displayed = []
             self.channel_list.Clear()
             self.group_list.Append(_("Loading Video on Demand…"))
             self.group_list.SetSelection(0)
@@ -6525,11 +6978,15 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             catalogs = []
             try:
                 for pid, client in clients.items():
+                    if token != self._vod_load_token:
+                        return
                     if isinstance(client, XtreamCodesClient):
                         try:
                             catalogs.append(vod.build_xtream_catalog(client, pid))
                         except Exception:
                             continue
+                if token != self._vod_load_token:
+                    return
                 if m3u_channels:
                     try:
                         catalogs.append(vod.categorize_m3u_vod(m3u_channels))
@@ -6540,20 +6997,28 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 order, groups = [], {}
             wx.CallAfter(self._on_vod_catalog_ready, token, order, groups)
 
-        threading.Thread(target=worker, daemon=True).start()
+        try:
+            threading.Thread(target=worker, daemon=True).start()
+        except RuntimeError:
+            LOG.exception("Could not start the video catalogue worker")
+            self._on_vod_catalog_ready(token, [], {})
 
     def _on_vod_catalog_ready(self, token: int, order: List[str], groups: Dict[str, List[Dict]]):
-        if token != self._vod_load_token:
-            return  # a newer load (or a switch back to live) superseded this one
+        if token != self._vod_load_token or getattr(self, "_closing_application", False):
+            return
         self.vod_loading = False
         self.vod_loaded = True
         self.vod_group_order = order
         self.vod_groups = groups
         if self.view_mode != "vod":
             return
+        focus = wx.Window.FindFocus() if getattr(self, "_vod_preserve_focus", False) else None
         self._refresh_vod_group_ui()
+        if _window_alive(focus) and wx.Window.FindFocus() is not focus:
+            focus.SetFocus()
 
     def _refresh_vod_group_ui(self):
+        self._vod_episode_request = None
         self.vod_current_group = None
         self._vod_series_return_group = None
         self.group_list.Freeze()
@@ -6591,13 +7056,17 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
 
     def _vod_show_items(self, items: List[Dict]):
         """Render a category listing: movies play directly, series drill in."""
+        self._vod_episode_request = None
+        aliases = {_source_scope_id(src): self._scope_choice_label(src) for src in self._scoped_sources()}
         displayed = []
-        for it in items:
-            if it.get("kind") == vod.KIND_SERIES:
-                displayed.append({"type": "vod_series", "data": it,
-                                  "label": it.get("name", "")})
+        for item, label in zip(items, favorites.history_labels(items, aliases)):
+            if item.get("kind") == vod.KIND_SERIES:
+                displayed.append({"type": "vod_series", "data": item, "label": label})
             else:
-                displayed.append({"type": "channel", "data": it})
+                row = {"type": "channel", "data": item}
+                if label != item.get("name"):
+                    row["label"] = self._decorate_channel_label(label, item)
+                displayed.append(row)
         self._populate_token += 1
         IPTVClient._replace_displayed(self, displayed)
         if displayed:
@@ -6610,6 +7079,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
 
     def _vod_open_series(self, series: Dict):
         """Drill into a series: list its episodes (in order) with a Back entry."""
+        request = self._vod_episode_request = object()
         self._vod_series_return_group = self.vod_current_group
         name = series.get("name", "")
         # M3U series carry their episodes inline; Xtream series load lazily.
@@ -6633,22 +7103,31 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         ])
         self.channel_list.SetSelection(0)
         self.url_display.SetValue("")
-        token = self._vod_load_token
 
         def worker():
-            try:
-                episodes = vod.xtream_series_episodes(client, series_id, series.get("provider-id"))
-            except Exception as e:
-                wx.CallAfter(lambda err=e: message_box(
-                    _("Could not load episodes:\n{error}").format(error=err),
-                    _("Video on Demand"), wx.OK | wx.ICON_ERROR))
+            if request is not self._vod_episode_request:
                 return
-            wx.CallAfter(self._on_series_episodes_ready, token, name, episodes)
+            try:
+                episodes = vod.xtream_series_episodes(client, series_id, series.get("provider-id"), strict=True)
+            except Exception as error:
+                wx.CallAfter(self._on_series_episodes_ready, request, name, [], error)
+            else:
+                wx.CallAfter(self._on_series_episodes_ready, request, name, episodes)
 
-        threading.Thread(target=worker, daemon=True).start()
+        try:
+            threading.Thread(target=worker, daemon=True).start()
+        except RuntimeError as error:
+            self._on_series_episodes_ready(request, name, [], error)
 
-    def _on_series_episodes_ready(self, token: int, name: str, episodes: List[Dict]):
-        if token != self._vod_load_token or self.view_mode != "vod":
+    def _on_series_episodes_ready(self, request, name: str, episodes: List[Dict], error=None):
+        if (request is not self._vod_episode_request or self.view_mode != "vod"
+                or getattr(self, "_closing_application", False)):
+            return
+        self._vod_episode_request = None
+        if error is not None:
+            self._vod_go_back()
+            message_box(_("Could not load episodes:\n{error}").format(error=error),
+                        _("Video on Demand"), wx.OK | wx.ICON_ERROR)
             return
         self._vod_show_episodes(name, episodes)
 
@@ -6728,34 +7207,66 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             hours = float(raw)
         except Exception:
             hours = 6.0
-        if hours <= 0:
-            return 0.0
-        return hours * 3600.0
+        seconds = hours * 3600.0
+        return max(0.0, seconds) if math.isfinite(seconds) else 6 * 3600.0
+
+    def _epg_import_interval_elapsed(self, interval: float) -> bool:
+        try:
+            last_import = float(self.config.get("epg_last_import_epoch", 0) or 0)
+        except (TypeError, ValueError, OverflowError):
+            return True
+        now = time.time()
+        return (not math.isfinite(last_import) or last_import <= 0
+                or last_import > now + 300 or now - last_import >= interval)
+
+    def _refresh_epg_when_due(self):
+        """Check the clock from the existing minute timer, even in the tray."""
+        if (getattr(self, "_closing_application", False) or not self.config.get("epg_enabled", True)
+                or not self.epg_sources or self.epg_importing
+                or getattr(self, "_playlist_loading", False)
+                or getattr(self, "_pending_epg_autostart", False) or self._epg_autostart_timer is not None):
+            return
+        incomplete = getattr(self, "_epg_incomplete_attempt", None)
+        if incomplete and incomplete[0] == self._hash_epg_sources(self.epg_sources):
+            due = time.monotonic() >= incomplete[1]
+        else:
+            # A zero interval already forces an import at playlist startup.
+            # It must not turn the minute timer into a continuous reimport.
+            interval = self._get_epg_auto_interval_seconds()
+            due = interval > 0 and self._epg_import_interval_elapsed(interval)
+        if due:
+            self.start_epg_import_background()
 
     def _epg_guide_is_usable(self) -> bool:
-        """Whether the EPG database has current data.
-
-        The check scans the programme index, and there is no index that can
-        seek ``end``, so it costs a few hundred milliseconds on a guide with
-        millions of rows - on the GUI thread, where it holds the window and
-        the screen reader silent. The answer only changes when the database
-        does, so it is cached against the file's size and mtime: the first
-        check after an import pays, every later one is free.
-        """
+        """Check the guide on a worker, reusing a positive result until it expires."""
         path = get_db_path()
+
+        def stamp(file_path):
+            stat = os.stat(file_path)
+            return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+
         try:
-            stat = os.stat(path)
+            database = stamp(path)
+            try:
+                wal = stamp(path + "-wal")
+            except FileNotFoundError:
+                wal = None
         except OSError:
             return False
-        stamp = (path, stat.st_size, stat.st_mtime)
+        fingerprint = (path, database, wal)
+        now = datetime.datetime.now(datetime.timezone.utc)
         cached = getattr(self, "_epg_guide_usable_cache", None)
-        if cached and cached[0] == stamp:
-            return cached[1]
-        usable = epg_database_has_usable_data(path)
-        self._epg_guide_usable_cache = (stamp, usable)
-        return usable
+        if cached and cached[0] == fingerprint and now < cached[1]:
+            return True
+        usable_until = epg_database_usable_until(path, now)
+        self._epg_guide_usable_cache = (fingerprint, usable_until) if usable_until is not None else None
+        return usable_until is not None and datetime.datetime.now(datetime.timezone.utc) < usable_until
 
     def _should_auto_import_epg(self, sources: List[str]) -> bool:
+        current_hash = self._hash_epg_sources(sources)
+        incomplete = getattr(self, "_epg_incomplete_attempt", None)
+        if incomplete and incomplete[0] == current_hash:
+            return time.monotonic() >= incomplete[1]
         interval = self._get_epg_auto_interval_seconds()
         if interval <= 0:
             return True
@@ -6763,19 +7274,9 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             last_hash = self.config.get("epg_last_sources_hash", "")
         except Exception:
             last_hash = ""
-        current_hash = self._hash_epg_sources(sources)
         if current_hash and current_hash != last_hash:
             return True
-        if not self._epg_guide_is_usable():
-            return True
-        try:
-            last_import = float(self.config.get("epg_last_import_epoch", 0) or 0)
-        except Exception:
-            last_import = 0.0
-        now = time.time()
-        if last_import <= 0 or last_import > now + 300:
-            return True
-        return (now - last_import) >= interval
+        return self._epg_import_interval_elapsed(interval) or not self._epg_guide_is_usable()
 
     def _cancel_epg_autostart_timer(self):
         if self._epg_autostart_timer:
@@ -6805,16 +7306,17 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
     def start_epg_import_background(self, *, force: bool = False, notify: bool = False):
         """Kick off an EPG import on a worker thread.
 
-        Returns True when an import was actually started. ``notify`` asks for a
+        Returns True when a worker accepted the request. Automatic requests
+        check guide freshness on that worker before importing. ``notify`` asks for a
         message box when it finishes - only the hand-started import from the
         File menu sets it, so the periodic automatic refresh stays quiet.
         """
+        if getattr(self, "_closing_application", False):
+            return False
         sources = list(self.epg_sources)
         if not sources or not self.config.get("epg_enabled", True):
             return False
         if self.epg_importing:
-            return False
-        if not force and not self._should_auto_import_epg(sources):
             return False
         self.epg_importing = True
         self._epg_import_notify = bool(notify)
@@ -6822,34 +7324,48 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         # runs (a playlist refresh discovering a guide).
         self._epg_import_sources = list(sources)
 
+        def finish_without_import():
+            self.epg_importing = False
+            self._epg_import_notify = False
+            self._epg_import_sources = None
+            if (not getattr(self, "_closing_application", False)
+                    and self._hash_epg_sources(self.epg_sources) != self._hash_epg_sources(sources)):
+                self.start_epg_import_background()
+
         def do_import():
             _lower_current_thread_priority()
-            success = False
+            try:
+                do_update = force or self._should_auto_import_epg(sources)
+            except Exception:
+                LOG.exception("Could not check EPG freshness")
+                do_update = False
+            if (not do_update or getattr(self, "_closing_application", False)
+                    or not self.config.get("epg_enabled", True)
+                    or (not force and self._hash_epg_sources(self.epg_sources) != self._hash_epg_sources(sources))):
+                wx.CallAfter(finish_without_import)
+                return
+            loaded = 0
             try:
                 db = EPGDatabase(get_db_path(), for_threading=True)
-                # Pass a coarse progress callback (per-source). The DB importer writes as it streams,
-                # so readers can pick up newly inserted rows during import.
-                imported = db.import_epg_xml(sources)
-                # Every source can fail on its own and the importer logs it and
-                # moves on, so the import itself never fails. A guide that
-                # loaded nothing is not an up-to-date guide.
-                success = bool(imported)
                 try:
-                    if hasattr(db, "close"):
-                        db.close()
-                    elif hasattr(db, "conn"):
-                        db.conn.close()
-                except Exception:
-                    LOG.debug("IPTVClient.start_epg_import_background.do_import: ignored exception", exc_info=True)
+                    loaded = db.import_epg_xml(sources)
+                finally:
+                    db.close()
             except Exception:
                 LOG.debug("IPTVClient.start_epg_import_background.do_import: ignored exception", exc_info=True)
             finally:
-                wx.CallAfter(self.finish_import_background, success)
-        threading.Thread(target=do_import, daemon=True).start()
+                wx.CallAfter(self.finish_import_background, loaded >= len(sources), loaded)
+        try:
+            threading.Thread(target=do_import, daemon=True).start()
+        except RuntimeError:
+            LOG.exception("Could not start the EPG import worker")
+            self.finish_import_background(False)
         return True
 
-    def finish_import_background(self, success: bool = False):
+    def finish_import_background(self, success: bool = False, loaded: int = 0):
         self.epg_importing = False
+        if getattr(self, "_closing_application", False):
+            return
         notify = self._epg_import_notify
         self._epg_import_notify = False
         # Clear match cache as IDs/channels may have changed in the DB
@@ -6857,21 +7373,29 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             self._epg_match_cache.clear()
         imported = list(getattr(self, "_epg_import_sources", None) or self.epg_sources)
         self._epg_import_sources = None
-        if success:
+        imported_hash = self._hash_epg_sources(imported)
+        # A partial import updates usable data but cannot extend guide freshness.
+        self._epg_incomplete_attempt = None if success else (imported_hash, time.monotonic() + 300)
+        if success or loaded:
             try:
-                self.config["epg_last_import_epoch"] = int(time.time())
-                # Record what was imported, not the live list: a guide added
-                # while this import ran was not part of it.
-                self.config["epg_last_sources_hash"] = self._hash_epg_sources(imported)
-                save_config(self.config)
+                if success:
+                    self.config["epg_last_import_epoch"] = int(time.time())
+                    self.config["epg_last_sources_hash"] = imported_hash
+                    save_config(self.config)
                 self._ensure_dvr_scheduler(start=True).request_series_scan()
+                if self.config.get("notify_recording_guide_changes") is True:
+                    from recording_edits_ui import review_guide_changes
+                    wx.CallAfter(review_guide_changes, self, self, lambda: None, notify_only=True)
+                if self.config.get("notify_reminder_guide_changes") is True:
+                    from planning_ui import review_reminder_times
+                    wx.CallAfter(review_reminder_times, self)
                 scan_searches = getattr(self, '_scan_saved_searches', None)
                 if callable(scan_searches):
                     self._invalidate_saved_searches()
                     wx.CallAfter(scan_searches)
             except Exception:
                 LOG.debug("IPTVClient.finish_import_background: ignored exception", exc_info=True)
-        if self._hash_epg_sources(self.epg_sources) != self._hash_epg_sources(imported):
+        if self._hash_epg_sources(self.epg_sources) != imported_hash:
             # Sources changed mid-import, and the import requested for them was
             # refused because this one was running. Run it now; it reads the
             # current list, so this cannot repeat unless the list changes again.
@@ -6884,9 +7408,9 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         self.on_highlight()
         if notify:
             # Reported last, so the guide is already reloaded behind the box.
-            self._report_epg_import_finished(success)
+            self._report_epg_import_finished(success, loaded, len(imported))
 
-    def _report_epg_import_finished(self, success: bool) -> None:
+    def _report_epg_import_finished(self, success: bool, loaded: int = 0, total: int = 0) -> None:
         """Tell the user how the import they started by hand turned out.
 
         An import runs for anything from seconds to the better part of an hour
@@ -6898,12 +7422,16 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 _("The EPG import has finished. The programme guide is up to date."),
                 _("Import Complete"), wx.OK | wx.ICON_INFORMATION)
             return
-        self._show_or_queue_message_box(
-            _("The EPG import did not finish. The programme guide may be "
-              "incomplete or unchanged.") + chr(10) + chr(10) + _(
-                "Check that the EPG sources in File > EPG Manager are reachable, "
-                "then try again."),
-            _("Import Failed"), wx.OK | wx.ICON_WARNING)
+        if loaded:
+            caption = _("Partial EPG Import")
+            message = _("The EPG import loaded {loaded} of {total} sources. The programme guide may be incomplete.")
+            message = message.format(loaded=loaded, total=total)
+        else:
+            caption = _("Import Failed")
+            message = _("The EPG import did not finish. The programme guide may be incomplete or unchanged.")
+        retry = _("Check that the EPG sources in File > EPG Manager are reachable, then try again.")
+        self._show_or_queue_message_box(f"{message}\n\n{retry}", caption, wx.OK | wx.ICON_WARNING)
+
 
     def show_manager(self, _):
         dlg = PlaylistManagerDialog(self, self.playlist_sources, self.config.get("playlist_names"),
@@ -7103,7 +7631,8 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         for idx, item in enumerate(self.displayed):
             if item.get("type") == "channel":
                 ch = item.get("data", {})
-                if ch.get("url") == matching_channel.get("url"):
+                if ch is matching_channel or (programme_reminders.playable(ch) and programme_reminders.playable(matching_channel)
+                        and programme_reminders.media_identity(ch) == programme_reminders.media_identity(matching_channel)):
                     self.channel_list.SetSelection(idx)
                     # Use CallAfter to ensure UI updates before play
                     wx.CallAfter(self.play_selected)
@@ -7119,7 +7648,8 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         for idx, item in enumerate(self.displayed):
             if item.get("type") == "channel":
                 ch = item.get("data", {})
-                if ch.get("url") == channel.get("url"):
+                if ch is channel or (programme_reminders.playable(ch) and programme_reminders.playable(channel)
+                        and programme_reminders.media_identity(ch) == programme_reminders.media_identity(channel)):
                     self.channel_list.SetSelection(idx)
                     wx.CallAfter(self.play_selected)
                     return
@@ -7263,14 +7793,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 return ""
             return _xtream_timeshift_url(channel, start_dt, end_dt)
 
-        offset = channel.get("catchup-offset")
-        offset_hours = 0.0
-        try:
-            if offset:
-                offset_hours = float(offset)
-        except (TypeError, ValueError):
-            offset_hours = 0.0
-            LOG.debug("IPTVClient._build_generic_catchup_url: ignored exception", exc_info=True)
+        offset_hours = channel.get("catchup-offset")
 
         # Absolute archive templates stand alone; relative templates append
         # to the live URL (e.g. teleelevidenie's "?utc=${start}").
@@ -7304,13 +7827,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         catchup_tz = channel.get("catchup-timezone", "")
         start_local = _catchup_wall_clock(start_dt, catchup_tz)
         end_local = _catchup_wall_clock(end_dt, catchup_tz)
-        try:
-            if offset_hours:
-                delta = datetime.timedelta(hours=offset_hours)
-                start_local -= delta
-                end_local -= delta
-        except (TypeError, ValueError):
-            LOG.debug("IPTVClient._build_generic_catchup_url: ignored exception", exc_info=True)
+        start_local, _end_local = _shift_catchup_window(start_local, end_local, offset_hours)
 
         # Compute duration from the UTC instants (DST-safe); the offset shifts start and end
         # equally, so it doesn't affect duration. start_token still uses adjusted local time.
@@ -7363,25 +7880,12 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         else:
             return
 
-        try:
-            if show and self._channel_has_catchup(channel):
-                url, is_catchup = self._resolve_show_url(channel, show)
-            else:
-                url, is_catchup = self._resolve_live_url(channel), False
-            if not is_catchup:
-                show = None
-        except ProviderError as err:
-            message_box(_("Provider error: {error}").format(error=err), _("Playback Error"), wx.OK | wx.ICON_ERROR)
-            return
-        except Exception as err:
-            message_box(_("Could not resolve stream URL:\n{error}").format(error=err), _("Playback Error"), wx.OK | wx.ICON_ERROR)
-            return
-        # Issue #33: playback preempts any advisory classification probe for
-        # this channel, so the probe's connection cannot refuse playback on a
-        # one-stream provider.
-        if channel:
-            self._terminate_media_probe(channel)
+        def ready(url, is_catchup):
+            IPTVClient._play_resolved_selection(self, channel, show if is_catchup else None,
+                                                url, show_internal_player)
+        IPTVClient._resolve_for_playback(self, channel, show, ready)
 
+    def _play_resolved_selection(self, channel, show, url, show_internal_player):
         display_name = None
         if channel:
             display_name = (channel.get("name")
@@ -7498,6 +8002,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             on_cue=self._on_player_subtitle_cue,
         )
         self._internal_player_frame = frame
+        frame._cancel_requested_stream = lambda: IPTVClient._cancel_pending_portal_playback(self)
         configure_resume = getattr(frame, "configure_vod_resume", None)
         if callable(configure_resume):
             configure_resume(self.config, self._save_player_preferences)
@@ -8013,7 +8518,19 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         focus_player: bool = True,
         _buffer_bypass: bool = False,
         force_internal: bool = False,
+        initial_position_ms: Optional[int] = None,
+        _queue_ticket=None,
     ):
+        queue = getattr(self, "_recording_queue", None)
+        if _queue_ticket is not None:
+            if queue is None or queue.ticket is not _queue_ticket:
+                return
+        elif queue is not None and queue.playing:
+            queue.stop()
+        self._playback_request = None
+        worker = getattr(self, "_portal_playback_worker", None)
+        if worker is not None:
+            worker.cancel()
         self._continuation_request = getattr(self, "_continuation_request", 0) + 1
         LOG.info("_launch_stream called: url=%s, title=%s, player=%s", url, title, self.default_player)
         if not url:
@@ -8036,32 +8553,18 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         caster = getattr(self, "caster", None)
         if not force_internal and caster and caster.is_connected():
             try:
-                device_name = caster.active_device.display_name
+                device = caster.active_device
+                device_name = device.display_name
                 self._subtitle_session.cancel_session(stop_playback=True)
 
-                # Run async cast play in background thread
-                def do_cast():
-                    try:
-                        caster.play(url, title or _("IPTV Stream"), channel=channel,
-                                    exclusive=bool(single_stream_provider_key(url)))
-                        self._active_cast_source_url = url
-                    except Exception as e:
-                        err_msg = str(e)
-                        # The current cast device is incompatible or unreachable
-                        # for this stream. Drop the session so the user is not
-                        # stuck re-trying the same dead device on every channel
-                        # change — they can re-select from the cast menu.
-                        try:
-                            caster.disconnect()
-                        except Exception:
-                            LOG.debug("IPTVClient._launch_stream.do_cast: ignored exception", exc_info=True)
-                        wx.CallAfter(lambda: message_box(
-                            _("Casting failed: {error}").format(error=err_msg) + "\n\n"
-                            + _("Disconnected from the cast device. "
-                                "Open the cast menu to pick another device."),
-                            _("Casting Error"), wx.OK | wx.ICON_ERROR))
+                def failed(error):
+                    message_box(_("Casting failed: {error}").format(error=error) + "\n\n"
+                                + _("Disconnected from the cast device. "
+                                    "Open the cast menu to pick another device."),
+                                _("Casting Error"), wx.OK | wx.ICON_ERROR)
 
-                threading.Thread(target=do_cast, daemon=True).start()
+                IPTVClient._start_cast_request(self, caster, url, title or _("IPTV Stream"),
+                                               failed=failed, channel=channel, device=device)
 
                 message_box(_("Casting to {device}...").format(device=device_name), _("Casting"), wx.OK | wx.ICON_INFORMATION)
                 return
@@ -8088,9 +8591,15 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 source_generation = getattr(self, "_playlist_load_token", None)
                 frame._resume_validate = lambda: source_generation == getattr(self, "_playlist_load_token", None)
                 try:
-                    if callable(prepare_resume) and prepare_resume(
-                            channel if stream_kind in {"live", "vod"} else None) is False:
-                        return
+                    if callable(prepare_resume):
+                        item = channel if stream_kind in {"live", "vod"} else None
+                        if initial_position_ms is not None:
+                            if not item or not item.get("local-recording"):
+                                raise ValueError(_("The recording file is no longer available."))
+                            if prepare_resume(item, position_ms=initial_position_ms) is False:
+                                return
+                        elif prepare_resume(item) is False:
+                            return
                 finally:
                     frame._resume_validate = None
             except Exception as err:
@@ -8143,6 +8652,8 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 frame._buffer_owned_url = url if buffered and buffered['url'] == url else None
                 import episode_continuation_ui
                 episode_continuation_ui.prepare(self, frame, channel)
+                frame._recording_queue = queue
+                frame._recording_queue_ticket = _queue_ticket
                 frame.play(
                     url,
                     display_title,
@@ -8164,8 +8675,10 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 if stream_kind == "live":
                     self._remember_played_channel(channel)
                 self._sync_internal_player_record_state()
-                if not show_internal_player:
+                if not show_internal_player and (focus_player or _queue_ticket is None):
                     wx.CallAfter(self._restore_main_focus)
+                if _queue_ticket is not None:
+                    return True
             except Exception as err:
                 frame._resume_prepared = None
                 self._subtitle_session.cancel_session()
@@ -8227,8 +8740,9 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             return
         channel = getattr(self, "_internal_player_channel", None)
         try:
-            active = bool(channel and self.recorder.is_recording(
-                self._channel_record_key(channel)))
+            key = self._channel_record_key(channel) if channel else None
+            active = bool(key and (key in getattr(self, "_pending_recording_starts", {})
+                                   or self.recorder.is_recording(key)))
             frame.set_recording_state(active)
         except Exception:
             LOG.debug("IPTVClient._sync_internal_player_record_state: ignored exception",
@@ -8256,29 +8770,20 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 player.Raise()
                 player.cast_btn.SetFocus()
 
-        def do_cast(device):
+        def start_cast(device):
+            def finished():
+                self._handoff_internal_player_after_cast(url, title)
+                message_box(_("Casting to {device}...").format(device=device.display_name),
+                            _("Casting"), wx.OK | wx.ICON_INFORMATION)
+
             try:
-                caster.connect(device)
-                # The player's own headers: it may be showing a stream that is
-                # not a channel row (catch-up, a recording's relay).
-                caster.play(url, title, headers=headers,
-                            exclusive=bool(single_stream_provider_key(url)))
-                self._active_cast_source_url = url
-                wx.CallAfter(self._handoff_internal_player_after_cast, url, title)
-                wx.CallAfter(lambda: message_box(_("Casting to {device}...").format(device=device.display_name), _("Casting"), wx.OK | wx.ICON_INFORMATION))
-            except Exception as e:
-                # A failed cast can leave its relay pulling the stream, and on a
-                # one-stream provider that held the account's only connection:
-                # the next catch-up download got 403. _launch_stream's cast
-                # already drops the session on failure; do the same here.
-                try:
-                    caster.disconnect()
-                except Exception:
-                    LOG.debug("IPTVClient._cast_from_internal_player: ignored exception", exc_info=True)
-                wx.CallAfter(cast_failed, e)
+                IPTVClient._start_cast_request(self, caster, url, title, failed=cast_failed,
+                                               finished=finished, device=device, headers=headers)
+            except RuntimeError as error:
+                cast_failed(error)
 
         if caster.is_connected() and caster.active_device:
-            threading.Thread(target=lambda: do_cast(caster.active_device), daemon=True).start()
+            start_cast(caster.active_device)
             return
 
         dlg = CastDiscoveryDialog(owner, caster)
@@ -8286,9 +8791,39 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             if dlg.ShowModal() == wx.ID_OK:
                 device = dlg.get_selected_device()
                 if device:
-                    threading.Thread(target=lambda: do_cast(device), daemon=True).start()
+                    start_cast(device)
         finally:
             dlg.Destroy()
+
+    def _start_cast_request(self, caster, url, title, *, failed, finished=None, **options):
+        request = caster.begin_playback_request()
+        playback = getattr(self, "_continuation_request", None)
+
+        def deliver(error):
+            if (not caster.is_current_request(request)
+                    or getattr(self, "_closing_application", False)):
+                return
+            self._active_cast_source_url = url if error is None else ""
+            if error is not None:
+                failed(error)
+            elif finished is not None and playback == getattr(self, "_continuation_request", None):
+                finished()
+
+        def work():
+            try:
+                caster.play(url, title, request=request,
+                            exclusive=bool(single_stream_provider_key(url)), **options)
+            except Exception as error:
+                try:
+                    if not caster.disconnect(request=request):
+                        return
+                except Exception:
+                    LOG.debug("Could not clean up failed cast", exc_info=True)
+                wx.CallAfter(deliver, error)
+            else:
+                wx.CallAfter(deliver, None)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _handoff_internal_player_after_cast(self, url=None, title=None, stream_kind=None, channel=None):
         self._subtitle_session.cancel_session(stop_playback=True)
@@ -8393,19 +8928,18 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                 if action == wx.ID_SAVE:
                     self._download_catchup_programme(channel, show)
                     return
-                try:
-                    url, _unused = self._resolve_show_url(channel, show)
-                except ProviderError as err:
-                    message_box(_("Provider error: {error}").format(error=err), _("Catch-up"), wx.OK | wx.ICON_ERROR)
-                    return
-                except Exception as err:
-                    message_box(_("Unable to prepare catch-up stream:\n{error}").format(error=err), _("Catch-up"), wx.OK | wx.ICON_ERROR)
-                    return
-                display = (selected.get("title") or channel.get("name", "IPTV Stream"))
-                self._launch_stream(url, display, stream_kind="catchup", channel=channel)
-                # Read back by _on_internal_player_closed, and only for a catch-up
-                # stream, so a live channel played later never reopens this list.
-                self._catchup_return = {"channel": channel, "start": selected.get("start", "")}
+                display = selected.get("title") or self._channel_display_name(channel)
+
+                def ready(url, _is_catchup):
+                    self._launch_stream(url, display, stream_kind="catchup", channel=channel)
+                    self._catchup_return = {"channel": channel, "start": show["start"]}
+
+                def failed(error):
+                    template = (_("Provider error: {error}") if isinstance(error, ProviderError)
+                                else _("Unable to prepare catch-up stream:\n{error}"))
+                    message_box(template.format(error=error), _("Catch-up"), wx.OK | wx.ICON_ERROR)
+
+                IPTVClient._resolve_for_playback(self, channel, show, ready, archive=True, on_error=failed)
             finally:
                 dlg.Destroy()
         finally:
@@ -8424,44 +8958,62 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             end_dt = self._parse_epg_time(show.get("end", ""))
         except (TypeError, ValueError):
             return None
-        config = self.config or {}
-        pre_minutes = max(0, int(config.get("recording_pre_padding_minutes", 0) or 0))
-        post_minutes = max(0, int(config.get("recording_post_padding_minutes", 2) or 0))
+        pre_minutes, post_minutes = _archive_padding(self.config or {}, show)
         return (start_dt - datetime.timedelta(minutes=pre_minutes),
                 end_dt + datetime.timedelta(minutes=post_minutes))
 
-    def _download_catchup_programme(self, channel: Dict[str, str], show: Dict[str, str]):
+    def _prepare_archive_download(self, channel, show):
+        padded = self._padded_catchup_window(show)
+        if padded is None:
+            raise ValueError(_("Invalid programme times."))
+        padded_start, padded_end = padded
+        pre_minutes, post_minutes = _archive_padding(self.config, show)
+        if pre_minutes or post_minutes:
+            LOG.info("Catch-up download window padded by %d+%d minutes for %s",
+                     pre_minutes, post_minutes, show.get("start", ""))
+        duration = max(1.0, (padded_end - padded_start).total_seconds())
+        # Availability and the catch-up window are checked against the
+        # programme itself: a padded end can still lie in the future for a
+        # show that just finished, and pre-padding must not make a show
+        # look older than the archive window allows.
+        url, is_catchup = self._resolve_show_url(channel, show)
+        if not is_catchup:
+            raise ProviderError(_("This programme is not available as catch-up content yet."))
+        # Then ask the provider for the padded window, falling back to the
+        # programme-exact URL when the padded one cannot be built.
+        url = self._resolve_catchup_url(channel, padded_start, padded_end) or url
+        return url, duration
+
+    def _download_catchup_programme(self, channel: Dict[str, str], show: Dict[str, str], *, prepared=None):
         """Save a completed catch-up programme using its finite EPG time window."""
-        try:
-            padded = self._padded_catchup_window(show)
-            if padded is None:
-                raise ValueError("programme times missing")
-            padded_start, padded_end = padded
-            pre_minutes = max(0, int(self.config.get("recording_pre_padding_minutes", 0) or 0))
-            post_minutes = max(0, int(self.config.get("recording_post_padding_minutes", 2) or 0))
-            if pre_minutes or post_minutes:
-                LOG.info("Catch-up download window padded by %d+%d minutes for %s",
-                         pre_minutes, post_minutes, show.get("start", ""))
-            duration = max(1.0, (padded_end - padded_start).total_seconds())
-            # Availability and the catch-up window are checked against the
-            # programme itself: a padded end can still lie in the future for a
-            # show that just finished, and pre-padding must not make a show
-            # look older than the archive window allows.
-            url, is_catchup = self._resolve_show_url(channel, show)
-            if not is_catchup:
-                raise ProviderError(_("This programme is not available as catch-up content yet."))
-            # Then ask the provider for the padded window, falling back to the
-            # programme-exact URL when the padded one cannot be built.
-            url = self._resolve_catchup_url(channel, padded_start, padded_end) or url
-        except ProviderError as err:
-            message_box(_("Provider error: {error}").format(error=err), _("Catch-up Download"),
-                          wx.OK | wx.ICON_ERROR)
-            self._return_to_catchup_after_download(channel, show.get("start", ""))
+        if getattr(self, "_closing_application", False):
             return
-        except (TypeError, ValueError) as err:
-            message_box(_("Unable to prepare catch-up download:\n{error}").format(error=err),
-                          _("Catch-up Download"), wx.OK | wx.ICON_ERROR)
-            self._return_to_catchup_after_download(channel, show.get("start", ""))
+        if prepared is None and channel.get("provider-type") == "stalker":
+            from background_tasks import start_operation
+            programme = dict(show)
+            channel = dict(channel)
+            identity = self._channel_record_key(channel), programme.get("start"), programme.get("end")
+            operation = "catchup-address:" + hashlib.sha256(repr(identity).encode("utf-8", "replace")).hexdigest()
+
+            def resolved(result, error):
+                if getattr(self, "_closing_application", False):
+                    return
+                try:
+                    if error is not None:
+                        IPTVClient._report_catchup_preparation_error(self, channel, programme, error)
+                    else:
+                        self._download_catchup_programme(channel, programme, prepared=result)
+                finally:
+                    IPTVClient._recording_work_released(self)
+
+            start_operation(self, operation,
+                            lambda: IPTVClient._prepare_archive_download(self, channel, programme),
+                            resolved, wx.CallAfter)
+            return
+        try:
+            url, duration = prepared or IPTVClient._prepare_archive_download(self, channel, show)
+        except (ProviderError, TypeError, ValueError) as err:
+            IPTVClient._report_catchup_preparation_error(self, channel, show, err)
             return
 
         title = show.get("show_title") or show.get("title") or self._channel_display_name(channel)
@@ -8473,7 +9025,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         if self.recorder.is_recording(key):
             message_box(_("This catch-up programme is already downloading."),
                           _("Catch-up Download"), wx.OK | wx.ICON_INFORMATION)
-            self._return_to_catchup_after_download(channel, show.get("start", ""))
+            self._return_to_catchup_after_download(None if show.get("from_schedule") else channel, show.get("start", ""))
             return
         # Issue #33: catch-up/archive downloads classify the channel the same
         # way live recordings do, so a radio archive records audio-only.
@@ -8482,19 +9034,52 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         # media requests too, and would otherwise consume Teleelevidenie's
         # sole connection before ffmpeg gets a chance to start. A background
         # classification probe is preempted for the same reason.
-        self._terminate_media_probe(channel)
         if IPTVClient._single_stream_provider_busy(self, url):
             message_box(IPTVClient._single_stream_provider_refusal(self),
                         _("Catch-up Download"), wx.OK | wx.ICON_WARNING)
             return
+        probes = getattr(self, "_pending_catchup_probes", None)
+        if probes is None:
+            probes = self._pending_catchup_probes = set()
+        if key in probes or key in getattr(self, "_pending_catchup_starts", ()):
+            return
         audio_intent = self._recording_audio_intent(channel)
-        # The fast direct-URL probe does network work; keep it off the GUI
-        # thread. If no direct file exists we fall back to the HLS URL.
-        threading.Thread(
-            target=self._begin_catchup_download,
-            args=(channel, url, display_name, key, show, duration, fmt, None, audio_intent),
-            daemon=True,
-        ).start()
+        probes.add(key)
+
+        def release_probe():
+            probes.discard(key)
+            IPTVClient._recording_work_released(self)
+
+        def begin():
+            try:
+                if retiring is not None:
+                    retiring.result()
+                if not getattr(self, "_closing_application", False):
+                    self._begin_catchup_download(channel, url, display_name, key, show,
+                                                 duration, fmt, None, audio_intent)
+            except Exception as error:
+                wx.CallAfter(IPTVClient._report_catchup_preparation_error, self, channel, show, error)
+            finally:
+                # The starter was posted first. Keep one pending operation
+                # visible until wx has handed it over to recording admission.
+                wx.CallAfter(release_probe)
+
+        try:
+            retiring = IPTVClient._retire_media_probes(self, channel)
+            threading.Thread(target=begin, daemon=True).start()
+        except RuntimeError as error:
+            release_probe()
+            IPTVClient._report_catchup_preparation_error(self, channel, show, error)
+
+    def _report_catchup_preparation_error(self, channel, show, error):
+        if getattr(self, "_closing_application", False):
+            return
+        if isinstance(error, ProviderError):
+            message = _("Provider error: {error}").format(error=error)
+        else:
+            message = _("Unable to prepare catch-up download:\n{error}").format(error=error)
+        message_box(message, _("Catch-up Download"), wx.OK | wx.ICON_ERROR)
+        self._return_to_catchup_after_download(None if show.get("from_schedule") else channel, show.get("start", ""))
 
     def _begin_catchup_download(self, channel, hls_url, display_name, key, show,
                                 duration, fmt, retry_of: Optional[int] = None,
@@ -8560,32 +9145,34 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                                  fmt, headers, channel=None, hls_url=None,
                                  retry_of: Optional[int] = None,
                                  audio_intent=None, audio_choice=None):
-        """UI thread: start the recorder and open the progress window."""
+        """Admit one download and open its progress window when it starts."""
+        if getattr(self, "_closing_application", False):
+            return
         if retry_of is not None and retry_of not in getattr(self, "_catchup_retry_state", {}):
-            # Cancel was pressed while this retry was being prepared - the
-            # "really cancel?" question easily outlasts the retry delay, and
-            # the probe takes seconds. The user said stop: start nothing.
-            LOG.info("Catch-up download retry for %s was cancelled", display_name)
+            # Cancel can arrive while the retry delay or media probe is pending.
             self._close_catchup_dialog(retry_of)
             return
-        if retry_of is not None:
-            # A retry replaces the previous attempt: close its progress window
-            # (it is showing the error and countdown) and carry the budget over.
-            self._close_catchup_dialog(retry_of)
+        pending = getattr(self, "_pending_catchup_starts", None)
+        if pending is None:
+            pending = self._pending_catchup_starts = set()
+        if key in pending:
+            if retry_of is not None:
+                IPTVClient._end_catchup_retry(self, retry_of)
+            return
         if self.recorder.is_recording(key):  # re-checked: the probe ran async
             if retry_of is not None:
-                self._catchup_retry_state.pop(retry_of, None)
+                IPTVClient._end_catchup_retry(self, retry_of)
             message_box(_("This catch-up programme is already downloading."),
                           _("Catch-up Download"), wx.OK | wx.ICON_INFORMATION)
-            self._return_to_catchup_after_download(channel, show.get("start", ""))
+            self._return_to_catchup_after_download(None if show.get("from_schedule") else channel, show.get("start", ""))
             return
         provider_url = hls_url or url
         if IPTVClient._single_stream_provider_busy(self, provider_url):
             if retry_of is not None:
-                self._catchup_retry_state.pop(retry_of, None)
+                IPTVClient._end_catchup_retry(self, retry_of)
             message_box(IPTVClient._single_stream_provider_refusal(self),
                         _("Catch-up Download"), wx.OK | wx.ICON_WARNING)
-            self._return_to_catchup_after_download(channel, show.get("start", ""))
+            self._return_to_catchup_after_download(None if show.get("from_schedule") else channel, show.get("start", ""))
             return
         try:
             # The file is named for when the programme aired, as the EPG lists
@@ -8597,57 +9184,108 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         # The programme length the completion check compares against: the
         # padded window minus the padding minutes that stretched it.
         config = getattr(self, "config", None) or {}
-        pad_seconds = 60.0 * (
-            max(0, int(config.get("recording_pre_padding_minutes", 0) or 0))
-            + max(0, int(config.get("recording_post_padding_minutes", 2) or 0)))
+        pad_seconds = 60.0 * sum(_archive_padding(config, show))
         expected_media = max(1.0, float(duration or 0.0) - pad_seconds)
-        try:
-            rec = self.recorder.start(
-                url, display_name, fmt, headers, get_recordings_dir(self.config),
-                key=key,
-                metadata={"catchup": True, "programme_start": show.get("start", ""),
-                          "programme_end": show.get("end", ""),
-                          "channel": dict(channel) if channel else {},
-                          "hls_url": hls_url or url,
-                          "duration": duration,
-                          "expected_media_seconds": expected_media,
-                          "audio_intent": audio_intent},
-                on_finish=self._catchup_download_finished,
-                duration=duration,
-                show_stats=True,
-                keep_partial=False,
-                file_time=aired,
-                audio_track=audio_choice[0] if audio_choice else None,
-                audio_track_count=audio_choice[1] if audio_choice else 0,
-                connection_key=single_stream_provider_key(provider_url),
-            )
-        except Exception as err:
-            # Stream URLs go to the debug log verbatim (credentials included):
-            # the log exists for troubleshooting, and the URL is the diagnosis.
+        pending.add(key)
+        completion_lock = threading.Lock()
+        registered = False
+        early_completion = None
+
+        def canceled():
+            return (getattr(self, "_closing_application", False)
+                    or retry_of is not None and retry_of not in self._catchup_retry_state)
+
+        def on_finish(rec, code):
+            nonlocal early_completion
+            unusable = IPTVClient._catchup_output_unusable(rec, code)
+            with completion_lock:
+                if not registered:
+                    early_completion = rec, code, unusable
+                    return
+            self._catchup_download_finished(rec, code, unusable)
+
+        def registered_start(rec, error):
+            nonlocal registered
+            pending.discard(key)
+            if canceled():
+                if rec is not None:
+                    self.recorder.stop(rec.id, wait=False)
+                IPTVClient._recording_work_released(self)
+                return
+            if error is not None:
+                if retry_of is not None:
+                    IPTVClient._end_catchup_retry(self, retry_of)
+                else:
+                    IPTVClient._recording_work_released(self)
+                LOG.error("Catch-up download failed to start for %s: %s", url, error)
+                message_box(_("Could not start catch-up download:\n{error}").format(error=error),
+                            _("Catch-up Download"), wx.OK | wx.ICON_ERROR)
+                self._return_to_catchup_after_download(
+                    None if show.get("from_schedule") else channel, show.get("start", ""))
+                return
             if retry_of is not None:
-                self._catchup_retry_state.pop(retry_of, None)
-            LOG.error("Catch-up download failed to start for %s: %s", url, err)
-            message_box(_("Could not start catch-up download:\n{error}").format(error=err),
-                          _("Catch-up Download"), wx.OK | wx.ICON_ERROR)
-            self._return_to_catchup_after_download(channel, show.get("start", ""))
-            return
-        if retry_of is not None:
-            # The budget belongs to the programme, not the recorder id: pass it
-            # on so the next failure still counts against the original budget.
-            attempts = self._catchup_retry_state.pop(retry_of, None)
-            if attempts is not None:
-                self._catchup_retry_state[rec.id] = attempts
-        LOG.info(
-            "Catch-up download started for %s -> %s",
-            url, rec.out_path)
-        self._note_recording_started()
-        # A modeless progress window replaces the old "download started" box:
-        # progress, elapsed, ETA, size and Cancel live there from now on.
-        dlg = CatchupDownloadDialog(self, rec, duration=duration,
-                                    on_cancel=lambda: self._cancel_catchup_download(rec.id))
-        self._catchup_downloads[rec.id] = dlg
-        dlg.Show()
-        dlg.Raise()
+                self._close_catchup_dialog(retry_of)
+                # The budget belongs to the programme, not the recorder id: pass it
+                # on so the next failure still counts against the original budget.
+                attempts = self._catchup_retry_state.pop(retry_of, None)
+                if attempts is not None:
+                    self._catchup_retry_state[rec.id] = attempts
+            LOG.info(
+                "Catch-up download started for %s -> %s",
+                url, rec.out_path)
+            self._note_recording_started()
+            # A modeless progress window replaces the old "download started" box:
+            # progress, elapsed, ETA, size and Cancel live there from now on.
+            dlg = CatchupDownloadDialog(self, rec, duration=duration,
+                                        on_cancel=lambda: self._cancel_catchup_download(rec.id))
+            self._catchup_downloads[rec.id] = dlg
+            dlg.Show()
+            dlg.Raise()
+
+            with completion_lock:
+                registered = True
+                completed = early_completion
+            if completed is not None:
+                self._catchup_download_finished(*completed)
+
+        def start():
+            rec = None
+            error = None
+            try:
+                if canceled():
+                    return
+                directory = get_recordings_dir(config)
+                if not canceled():
+                    rec = self.recorder.start(
+                        url, display_name, fmt, headers, directory,
+                        key=key,
+                        metadata={"catchup": True, "from_schedule": bool(show.get("from_schedule")),
+                                  "schedule_padding": show.get("schedule_padding"), "programme_start": show.get("start", ""),
+                                  "programme_end": show.get("end", ""),
+                                  "channel": dict(channel) if channel else {},
+                                  "hls_url": hls_url or url,
+                                  "duration": duration,
+                                  "expected_media_seconds": expected_media,
+                                  "audio_intent": audio_intent},
+                        on_finish=on_finish,
+                        canceled=canceled,
+                        duration=duration,
+                        show_stats=True,
+                        keep_partial=False,
+                        file_time=aired,
+                        audio_track=audio_choice[0] if audio_choice else None,
+                        audio_track_count=audio_choice[1] if audio_choice else 0,
+                        connection_key=single_stream_provider_key(provider_url),
+                    )
+            except Exception as exc:
+                error = exc
+            finally:
+                wx.CallAfter(registered_start, rec, error)
+
+        try:
+            threading.Thread(target=start, name="Catch-up download start", daemon=True).start()
+        except RuntimeError as error:
+            registered_start(None, error)
 
     def _cancel_catchup_download(self, rec_id: int):
         """Stop one catch-up download; ffmpeg finalizes the file cleanly."""
@@ -8657,19 +9295,52 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             timer.cancel()
         self._catchup_downloads.pop(rec_id, None)
         self.recorder.stop(rec_id, wait=False)
+        IPTVClient._recording_work_released(self)
 
-    def _catchup_download_finished(self, rec, rc):
-        """Recorder watcher thread: close the progress window, then report."""
-        dlg = self._catchup_downloads.pop(rec.id, None)
+    def _end_catchup_retry(self, rec_id: int):
+        self._catchup_retry_state.pop(rec_id, None)
+        self._close_catchup_dialog(rec_id)
+        IPTVClient._recording_work_released(self)
 
-        def finish():
-            if getattr(self, "_suppress_recording_notifications", False):
-                return  # the app is exiting; nothing to report
+    @staticmethod
+    def _catchup_output_unusable(rec, rc):
+        if rc != 0 or getattr(rec, "stopped_by_user", False):
+            return False
+        if getattr(rec, "finalize_timed_out", False):
+            return True
+        try:
+            output = os.stat(rec.out_path)
+        except OSError:
+            LOG.debug("Archive download output is unavailable: %s", rec.out_path, exc_info=True)
+            return True
+        return not stat.S_ISREG(output.st_mode) or output.st_size <= 0
+
+    def _catchup_download_finished(self, rec, rc, unusable_output=None):
+        """Post the checked recorder result to the UI."""
+        if unusable_output is None:
+            unusable_output = IPTVClient._catchup_output_unusable(rec, rc)
+
+        def report_failure(message):
+            # Only return to this programme if the modal can be shown now.
+            shown_now = not self._modal_box_is_open()
+            self._show_or_queue_message_box(message, _("Catch-up Download"), wx.OK | wx.ICON_ERROR)
+            if shown_now:
+                metadata = getattr(rec, "metadata", None) or {}
+                self._return_to_catchup_after_download(
+                    None if metadata.get("from_schedule") else metadata.get("channel"), metadata.get("programme_start", ""))
+
+        def report(dlg):
+            state = getattr(self, "_catchup_retry_state", None)
+
+            def end_attempt():
+                if state is not None:
+                    state.pop(rec.id, None)
+
             # A provider closing the connection mid-file makes ffmpeg exit
             # 0 as if the file were complete. Check how much media was
             # really written and route a short transfer into the retry
             # flow instead of reporting a success that is missing minutes.
-            truncated = rc == 0 and self._catchup_download_is_truncated(rec)
+            truncated = rc == 0 and not unusable_output and self._catchup_download_is_truncated(rec)
             if truncated and self._handle_truncated_catchup_download(rec):
                 if dlg is not None:
                     # Keep the window open: it now shows the retry
@@ -8681,9 +9352,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                         _CATCHUP_RETRY_BASE_DELAY_SECONDS * (2 ** (attempts - 1)))
                 return
             if rc == 0:
-                state = getattr(self, "_catchup_retry_state", None)
-                if state is not None:
-                    state.pop(rec.id, None)
+                end_attempt()
                 if dlg is not None:
                     dlg.notify_recording_finished()
                 if rec.stopped_by_user:
@@ -8696,8 +9365,10 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                     if shown_now:
                         metadata = getattr(rec, "metadata", None) or {}
                         self._return_to_catchup_after_download(
-                            metadata.get("channel") or {},
+                            None if metadata.get("from_schedule") else metadata.get("channel"),
                             metadata.get("programme_start", ""))
+                elif unusable_output:
+                    report_failure(_("No usable download file was created.\n{path}").format(path=rec.out_path))
                 elif truncated:
                     # No retry was scheduled (budget spent): the partial file
                     # was kept, so say what it holds instead of calling it
@@ -8717,6 +9388,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                         _("Catch-up Download"), wx.OK | wx.ICON_INFORMATION)
                 return
             if rec.stopped_by_user:
+                end_attempt()
                 if dlg is not None:
                     dlg.notify_recording_finished()
                 return
@@ -8730,8 +9402,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             # growing delay instead of making the user start over.
             if self._maybe_retry_catchup_download(
                     rec, rc, channel=rec.metadata.get("channel") or {},
-                    show={"start": rec.metadata.get("programme_start", ""),
-                          "end": rec.metadata.get("programme_end", "")},
+                    show=_catchup_retry_programme(rec.metadata),
                     duration=rec.metadata.get("duration") or 0.0,
                     fmt=rec.fmt):
                 if dlg is not None:
@@ -8743,6 +9414,7 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
                         attempts, _CATCHUP_RETRY_MAX_ATTEMPTS,
                         _CATCHUP_RETRY_BASE_DELAY_SECONDS * (2 ** (attempts - 1)))
                 return
+            end_attempt()
             if dlg is not None:
                 dlg.notify_recording_finished()
             reason = _ffmpeg_exit_reason(rc)
@@ -8752,19 +9424,17 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             else:
                 message = _("Download failed (code {code}):\n{path}\n\n{detail}").format(
                     code=rc, path=rec.out_path, detail=detail)
-            # Shown now, not queued behind another box: once it is dismissed,
-            # go back to the catch-up list on this programme so it can be tried
-            # again, instead of dropping the user at the channel list.
-            shown_now = not self._modal_box_is_open()
-            self._show_or_queue_message_box(
-                message, _("Catch-up Download"), wx.OK | wx.ICON_ERROR)
-            if shown_now:
-                metadata = getattr(rec, "metadata", None) or {}
-                self._return_to_catchup_after_download(
-                    metadata.get("channel") or {}, metadata.get("programme_start", ""))
+            report_failure(message)
 
-        # Everything below touches the UI: marshal onto the main thread.
-        wx.CallAfter(self._maybe_shutdown_after_recordings)
+        def finish():
+            dlg = self._catchup_downloads.pop(rec.id, None)
+            if getattr(self, "_suppress_recording_notifications", False):
+                return
+            try:
+                report(dlg)
+            finally:
+                IPTVClient._recording_work_released(self)
+
         wx.CallAfter(finish)
 
     def _maybe_retry_catchup_download(self, rec, rc, *, channel, show, duration, fmt) -> bool:
@@ -8791,6 +9461,11 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         metadata = getattr(rec, "metadata", None) or {}
         hls_url = metadata.get("hls_url") or getattr(rec, "url", "")
 
+        def failed(error):
+            if retry_of in self._catchup_retry_state:
+                IPTVClient._end_catchup_retry(self, retry_of)
+                IPTVClient._report_catchup_preparation_error(self, channel, show, error)
+
         def retry():
             timer = self._catchup_retry_timers.pop(retry_of, None)
             if timer is not None:
@@ -8800,39 +9475,25 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             if retry_of not in self._catchup_retry_state:
                 return  # Cancel was pressed while this retry was waiting
             LOG.info("Catch-up download retry %d for %s", attempts + 1, rec.title)
-            self._begin_catchup_download(
-                channel, hls_url, rec.title, rec.key, show, duration, fmt,
-                retry_of=retry_of, audio_intent=metadata.get("audio_intent"))
+            try:
+                self._begin_catchup_download(
+                    channel, hls_url, rec.title, rec.key, show, duration, fmt,
+                    retry_of=retry_of, audio_intent=metadata.get("audio_intent"))
+            except Exception as error:
+                wx.CallAfter(failed, error)
 
-        timer = _schedule_retry(retry, delay)
+        try:
+            timer = _schedule_retry(retry, delay)
+        except RuntimeError:
+            state.pop(retry_of, None)
+            LOG.exception("Could not schedule the archive download retry")
+            return False
         if timer is not None:
             self._catchup_retry_timers[retry_of] = timer
         return True
 
     def _catchup_download_is_truncated(self, rec) -> bool:
-        """True when a "clean" download actually stopped early.
-
-        A provider that closes the HTTP connection mid-file makes ffmpeg end
-        with exit code 0 as if the file were complete, so the exit code alone
-        cannot tell a short transfer from a full one. The newest ``time=``
-        stats line (catch-up downloads run with ``show_stats``) reports how
-        much media was really produced; compare it with the programme length
-        from the EPG. The slack absorbs rounding in ffmpeg's stats and streams
-        that genuinely end a little before the EPG window closes.
-        """
-        if getattr(rec, "stopped_by_user", False):
-            return False
-        written = getattr(rec, "media_written_seconds", None)
-        if written is None:
-            return False
-        metadata = getattr(rec, "metadata", None) or {}
-        try:
-            expected = float(metadata.get("expected_media_seconds") or 0.0)
-        except (TypeError, ValueError):
-            return False
-        if expected <= 0:
-            return False
-        return written < expected * _CATCHUP_SHORT_COMPLETION_RATIO
+        return recording_outcome.archive_ended_early(rec)
 
     def _handle_truncated_catchup_download(self, rec) -> bool:
         """Route a truncated-but-clean download into the retry flow.
@@ -8840,8 +9501,9 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
         Returns True when a retry was scheduled; the caller keeps the progress
         window open so its Cancel button can abort the waiting attempt.
         """
+        metadata = rec.metadata or {}
         written = rec.media_written_seconds or 0.0
-        expected = (rec.metadata or {}).get("expected_media_seconds") or 0.0
+        expected = metadata.get("expected_media_seconds") or 0.0
         LOG.warning(
             "Catch-up download for %s ended early: ffmpeg wrote %s of the "
             "expected %s (provider closed the connection mid-file). %s",
@@ -8853,25 +9515,13 @@ class IPTVClient(AccessibleToolsMixin, PersonalToolsMixin, PlanningMixin, LiveBu
             "[error] ffmpeg wrote {written} but the programme is {expected} "
             "long: connection closed mid-file".format(
                 written=format_duration(written), expected=format_duration(expected))]
-        scheduled = self._maybe_retry_catchup_download(
-            rec, 0.0, channel=(rec.metadata or {}).get("channel") or {},
-            show={"start": (rec.metadata or {}).get("programme_start", ""),
-                  "end": (rec.metadata or {}).get("programme_end", "")},
-            duration=(rec.metadata or {}).get("duration") or 0.0,
+        # A retry starts a new capture with its own destination. Keep the
+        # playable part already on disk, even if the retry never completes.
+        return self._maybe_retry_catchup_download(
+            rec, 0.0, channel=metadata.get("channel") or {},
+            show=_catchup_retry_programme(metadata),
+            duration=metadata.get("duration") or 0.0,
             fmt=rec.fmt)
-        if scheduled:
-            # The watcher already renamed the .part file into place before
-            # this check ran: it holds a fraction of the programme and the
-            # retry will produce a complete file, so drop the short one
-            # instead of leaving two entries in the recordings folder. When
-            # no retry was scheduled (budget spent) the partial file stays:
-            # a fraction of the programme beats nothing at all.
-            try:
-                os.remove(rec.out_path)
-            except OSError:
-                LOG.debug("Could not remove the truncated download %s", rec.out_path,
-                          exc_info=True)
-        return scheduled
 
     def _close_catchup_dialog(self, rec_id: int):
         """UI thread: close a catch-up progress window, if still open."""
@@ -8925,11 +9575,11 @@ class CatchupDownloadDialog(wx.Dialog):
     """Live progress for one catch-up download.
 
     ffmpeg reports the media time it has written through periodic stats lines
-    in the per-recording log, so the dialog tails that log once a second. All
+    in the per-recording log, so a worker samples that log while visible. All
     figures sit in one read-only text field, so a screen reader reads them as
     a single, ordered block (NVDA+B, or the arrow keys inside the field)
-    instead of a scattered grid of labels. Closing the window or pressing
-    Cancel asks for confirmation first, because a canceled download cannot be
+    instead of a scattered grid of labels. Pressing Cancel asks for
+    confirmation first, because a canceled download cannot be
     resumed. The window is deliberately modeless: the user can keep browsing
     while the download runs. Escape and Alt+F4 only hide it - the download
     carries on - and View > Show Downloads brings it back.
@@ -8946,10 +9596,14 @@ class CatchupDownloadDialog(wx.Dialog):
         self._rec = rec
         self._duration = max(1.0, float(duration))
         self._on_cancel_cb = on_cancel
-        self._started = time.time()
-        self._last_details = ""
+        from background_tasks import LatestTask
+
+        self._started = time.monotonic()
+        self._last_details = self._format_progress_details(None, 0, None, None)
         self._frozen = False  # set once the download has ended (failure/retry)
         self._timer = wx.Timer(self)
+        self._progress_worker = LatestTask(wx.CallAfter)
+        self._progress_pending = False
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         self.status_text = wx.StaticText(self, label=_("Preparing download..."))
@@ -8962,7 +9616,7 @@ class CatchupDownloadDialog(wx.Dialog):
         # One read-only field instead of a grid of labels: the numbers are
         # announced in a fixed, meaningful order, and stay reviewable at will.
         self.details_field = wx.TextCtrl(
-            self, size=(-1, 96),
+            self, value=self._last_details, size=(-1, 96),
             style=wx.TE_READONLY | wx.TE_MULTILINE | wx.BORDER_NONE)
         sizer.Add(self.details_field, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
 
@@ -8989,44 +9643,45 @@ class CatchupDownloadDialog(wx.Dialog):
         self.Bind(wx.EVT_CLOSE, self._on_close)
         self.Bind(wx.EVT_CHAR_HOOK, self._on_char_hook)
         self.Bind(wx.EVT_TIMER, self._on_tick, self._timer)
+        self.Bind(wx.EVT_SHOW, self._on_show)
+        self.Bind(wx.EVT_WINDOW_DESTROY, self._on_destroy, id=self.GetId())
         _show_on_taskbar(self)
-        self._timer.Start(self.UPDATE_INTERVAL_MS)
-        self._on_tick(None)
-        # The title already carries the name; announce the state change so a
-        # screen reader says it without waiting for the next tick.
 
-    _ERROR_LINE_RE = re.compile(
-        r"\[(?:error|fatal|panic|warning)\]|HTTP error|failed|refused|reset|timed? ?out",
-        re.IGNORECASE)
+    def _on_show(self, event):
+        if event.IsShown() and not self._frozen:
+            self._timer.Start(self.UPDATE_INTERVAL_MS)
+            self._on_tick(None)
+        elif not event.IsShown():
+            self._timer.Stop()
+            self._progress_worker.cancel()
+            self._progress_pending = False
+        event.Skip()
 
-    def _first_error_line(self) -> str:
-        """The first diagnostic line ffmpeg wrote, for the inline error view."""
-        try:
-            with open(self._rec.log_path, "rb") as handle:
-                data = handle.read().decode("utf-8", errors="replace")
-        except OSError:
-            return ""
-        for line in data.splitlines():
-            line = line.strip()
-            # ``#`` lines are ours: the command-line header (whose
-            # ``-rw_timeout`` matched "time out", so the command itself was
-            # quoted as the error) and the closing summary.
-            if not line or line.startswith("#"):
-                continue
-            if self._ERROR_LINE_RE.search(line):
-                return recorder.strip_log_timestamp(line)
-        return ""
+    def _on_destroy(self, event):
+        self._progress_worker.close()
+        event.Skip()
+
+    def Destroy(self):
+        # wx can defer native destruction until an idle event.
+        self._freeze_progress()
+        return super().Destroy()
+
+    def _freeze_progress(self):
+        self._frozen = True
+        self._timer.Stop()
+        self._progress_worker.close()
 
     def show_failure(self, exit_code: int) -> None:
         """Freeze the live view and show the failure inline (UI thread)."""
-        self._frozen = True
+        self._freeze_progress()
         self.gauge.SetValue(0)
         self.status_text.SetLabel(_("Download failed (code {code}).").format(code=exit_code))
         lines = [_("ffmpeg exit code: {code}").format(code=exit_code)]
         reason = _ffmpeg_exit_reason(exit_code)
         if reason:
             lines.insert(0, reason)
-        first_error = self._first_error_line()
+        first_error = (getattr(self._rec, "first_diagnostic", "")
+                       or next(iter(getattr(self._rec, "stderr_tail", ())), ""))
         if first_error:
             lines.append(first_error)
         else:
@@ -9035,7 +9690,7 @@ class CatchupDownloadDialog(wx.Dialog):
 
     def show_retry_pending(self, attempt: int, total: int, delay_seconds: float) -> None:
         """Announce an automatic retry; the window stays open for Cancel."""
-        self._frozen = True
+        self._freeze_progress()
         self.gauge.Pulse()
         self.status_text.SetLabel(_(
             "Download failed - retrying (attempt {attempt} of {total}) "
@@ -9043,30 +9698,53 @@ class CatchupDownloadDialog(wx.Dialog):
                 attempt=attempt, total=total, seconds=int(round(delay_seconds))))
 
     def _on_tick(self, _event):
-        if not self or not self._rec or self._frozen:
+        if not self or self._frozen or not self.IsShown() or self._progress_pending:
             return
-        written = parse_ffmpeg_progress(self._rec.log_path)
-        elapsed = max(0.0, time.time() - self._started)
+        rec = self._rec
+        self._progress_pending = True
+
+        def sample(canceled):
+            written = parse_ffmpeg_progress(rec.log_path)
+            if not canceled():
+                return written, written_size(rec)
+
+        def ready(result, error):
+            self._progress_pending = False
+            if self and self.IsShown() and not self._frozen:
+                if error is not None:
+                    LOG.debug("Could not read archive download progress", exc_info=error)
+                elif result is not None:
+                    self._show_progress(*result)
+
+        try:
+            self._progress_worker.submit(sample, ready)
+        except RuntimeError as error:
+            ready(None, error)
+
+    def _show_progress(self, written, size):
+        elapsed = max(0.0, time.monotonic() - self._started)
+        self.status_text.SetLabel(_("Downloading {name}").format(name=self._rec.title))
         if written is not None:
             pct = int(round(100.0 * min(written, self._duration) / self._duration))
             self.gauge.SetValue(pct)
-            self.status_text.SetLabel(_("Downloading {name}").format(name=self._rec.title))
             remaining = max(0.0, self._duration - written)
         else:
             self.gauge.Pulse()
-            self.status_text.SetLabel(_("Downloading {name}").format(name=self._rec.title))
             pct = None
             remaining = None
-        lines = [
-            _("Progress: {percent}%").format(percent="--" if pct is None else pct),
-            _("Elapsed: {time}").format(time=format_duration(elapsed)),
-            _("Time remaining: {time}").format(time=format_duration(remaining)),
-            _("Downloaded: {size}").format(size=format_size(written_size(self._rec))),
-        ]
-        details = "\n".join(lines)
+        details = self._format_progress_details(pct, elapsed, remaining, size)
         if details != self._last_details:
             self._last_details = details
             self.details_field.SetValue(details)
+
+    @staticmethod
+    def _format_progress_details(pct, elapsed, remaining, size):
+        return "\n".join([
+            _("Progress: {percent}%").format(percent="--" if pct is None else pct),
+            _("Elapsed: {time}").format(time=format_duration(elapsed)),
+            _("Time remaining: {time}").format(time=format_duration(remaining)),
+            _("Downloaded: {size}").format(size=format_size(size)),
+        ])
 
     def _confirm_cancel(self) -> bool:
         answer = message_box(
@@ -9078,7 +9756,7 @@ class CatchupDownloadDialog(wx.Dialog):
     def _cancel_download(self, confirmed: bool = False):
         if not confirmed and not self._confirm_cancel():
             return
-        self._timer.Stop()
+        self._freeze_progress()
         cb, self._on_cancel_cb = self._on_cancel_cb, None
         if cb is not None:
             cb()
@@ -9099,7 +9777,7 @@ class CatchupDownloadDialog(wx.Dialog):
             event.Veto()
             self.hide_window()
             return
-        self._timer.Stop()
+        self._freeze_progress()
         event.Skip()
 
     def hide_window(self):
@@ -9121,9 +9799,9 @@ class CatchupDownloadDialog(wx.Dialog):
     def notify_recording_finished(self):
         """Stop the updates and close the window (finish callback, UI thread)."""
         try:
-            self._timer.Stop()
+            self._freeze_progress()
         except Exception:
-            LOG.debug("CatchupDownloadDialog.notify_recording_finished: timer stop ignored", exc_info=True)
+            LOG.debug("CatchupDownloadDialog.notify_recording_finished: progress stop ignored", exc_info=True)
         try:
             self.Destroy()
         except Exception:
@@ -9135,7 +9813,7 @@ class RecordingProblemTimesDialog(wx.Dialog):
 
     help_topic = "recordings"
 
-    def __init__(self, parent, title: str, problems):
+    def __init__(self, parent, title: str, problems, *, seek=False):
         super().__init__(parent, title=_("Recording Problem Times"),
                          style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         layout = wx.BoxSizer(wx.VERTICAL)
@@ -9143,19 +9821,26 @@ class RecordingProblemTimesDialog(wx.Dialog):
 
         self.list_box = wx.ListBox(self, style=wx.LB_SINGLE)
         self.list_box.SetName(_("Recording Problem Times"))
+        self.positions = []
+        self.position_ms = None
         for problem in problems:
-            times = problem.get("jump_times") or problem.get("clock_times") or []
-            if times:
-                self.list_box.Append("{times}: {message}".format(
-                    times=", ".join(times),
-                    message=str(problem.get("message") or ""),
-                ))
+            if seek:
+                for clock, estimated in problem.get("positions", []):
+                    self.list_box.Append(_("{time} (estimated) – {message}").format(time=clock, message=problem["message"])
+                                         if estimated else f"{clock} – {problem['message']}")
+                    hours, minutes, seconds = map(int, clock.split(":"))
+                    self.positions.append((hours * 3600 + minutes * 60 + seconds) * 1000)
+            else:
+                times = problem.get("jump_times") or problem.get("clock_times") or []
+                if times:
+                    self.list_box.Append("{times}: {message}".format(times=", ".join(times), message=problem["message"]))
         if not self.list_box.GetCount():
-            self.list_box.Append(_(
-                "No timed problems were found in the newest recording log."))
+            self.list_box.Append(_("No timed problems were found for this recording.") if seek else
+                                 _("No timed problems were found in the newest recording log."))
+        self.list_box.SetSelection(0)
         layout.Add(self.list_box, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 12)
 
-        hint = wx.StaticText(self, label=_(
+        hint = wx.StaticText(self, label=_("Press Enter to play the recording from the selected time.") if seek else _(
             "Open the recorded file in VLC, press Ctrl+T, and enter a listed "
             "time. Times use the file's media clock when FFmpeg reported it; "
             "otherwise they are elapsed recording time and may be slightly "
@@ -9169,14 +9854,34 @@ class RecordingProblemTimesDialog(wx.Dialog):
         buttons.AddButton(self.copy_btn)
         close_btn = wx.Button(self, id=wx.ID_CANCEL, label=_("Close"))
         buttons.AddButton(close_btn)
+        if seek and self.positions:
+            play = wx.Button(self, id=wx.ID_OK, label=_("Play from This Time"))
+            buttons.AddButton(play)
+            play.SetDefault()
+            play.Bind(wx.EVT_BUTTON, self._choose_position)
+            self.list_box.Bind(wx.EVT_LISTBOX_DCLICK, self._choose_position)
+            self.list_box.Bind(wx.EVT_CHAR_HOOK, self._position_key)
+        else:
+            close_btn.SetDefault()
         buttons.Realize()
         layout.Add(buttons, 0, wx.ALIGN_RIGHT | wx.ALL, 12)
 
         self.SetSizerAndFit(layout)
         self.SetSize((620, 460))
         self.CentreOnParent()
-        close_btn.SetDefault()
         self.list_box.SetFocus()
+
+    def _position_key(self, event):
+        if event.GetKeyCode() in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
+            self._choose_position(event)
+        else:
+            event.Skip()
+
+    def _choose_position(self, _event):
+        index = self.list_box.GetSelection()
+        if 0 <= index < len(self.positions):
+            self.position_ms = self.positions[index]
+            self.EndModal(wx.ID_OK)
 
     def _on_copy(self, _event):
         if not wx.TheClipboard.Open():
@@ -9226,6 +9931,20 @@ class ScheduledRecordingsDialog(wx.Dialog):
         refresh_btn = wx.Button(panel, label=_("Refresh"))
         btn_sizer.Add(refresh_btn, 0, wx.RIGHT, 5)
 
+        filters = wx.BoxSizer(wx.HORIZONTAL)
+        name = _("Filter by title or channel")
+        filters.Add(wx.StaticText(panel, label=name), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        self.schedule_filter = wx.SearchCtrl(panel)
+        self.schedule_filter.SetName(name)
+        filters.Add(self.schedule_filter, 1, wx.RIGHT, 8)
+        self.schedule_view = wx.Choice(panel, choices=[_("All"), _("Next 7 Days"),
+            _("Failed and Partial"), _("Paused Recording Rules")])
+        self.schedule_view.SetName(_("Schedule view"))
+        self.schedule_view.SetSelection(0)
+        filters.Add(self.schedule_view, 0)
+        self.schedule_filter.Bind(wx.EVT_TEXT, self._queue_schedule_search)
+        self.schedule_view.Bind(wx.EVT_CHOICE, lambda event: self.refresh())
+        sizer.Add(filters, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 10)
         sizer.Add(self.list_ctrl, 1, wx.EXPAND | wx.ALL, 10)
         sizer.Add(btn_sizer, 0, wx.ALIGN_RIGHT | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         panel.SetSizer(sizer)
@@ -9233,8 +9952,30 @@ class ScheduledRecordingsDialog(wx.Dialog):
         edit_btn = wx.Button(panel, label=_("Edit Times..."))
         btn_sizer.Insert(0, edit_btn, 0, wx.RIGHT, 5)
         edit_btn.Bind(wx.EVT_BUTTON, self._edit_times)
+        conflicts_btn = wx.Button(panel, label=_("Recording Conflicts..."))
+        btn_sizer.Insert(1, conflicts_btn, 0, wx.RIGHT, 5)
+        conflicts_btn.Bind(wx.EVT_BUTTON, self._show_conflicts)
+        from recording_edits_ui import review_guide_changes
+        review = wx.Button(panel, label=_("Review Guide Changes..."))
+        review.Bind(wx.EVT_BUTTON, lambda evt: review_guide_changes(self, parent, self.refresh))
+        btn_sizer.Add(review, 0, wx.RIGHT, 5)
+        notify = wx.CheckBox(panel, label=_("Notify me of recording time changes after guide updates"))
+        notify.SetValue(getattr(parent, "config", {}).get("notify_recording_guide_changes") is True)
+        def toggle_notice(event):
+            value = notify.GetValue()
+            try:
+                parent._save_tool_setting("notify_recording_guide_changes", lambda old: value)
+            except OSError as error:
+                notify.SetValue(not value)
+                from personal_tools_ui import error_box
+                error_box(self, error)
+        notify.Bind(wx.EVT_CHECKBOX, toggle_notice)
+        sizer.Insert(1, notify, 0, wx.LEFT | wx.BOTTOM, 10)
+        repeat_btn = wx.Button(panel, label=_("Repeat on Weekdays..."))
+        btn_sizer.Insert(2, repeat_btn, 0, wx.RIGHT, 5)
+        repeat_btn.Bind(wx.EVT_BUTTON, self._edit_weekdays)
         refresh_btn.Bind(wx.EVT_BUTTON, lambda _event: self.refresh())
-        self.list_ctrl.Bind(wx.EVT_CONTEXT_MENU, lambda _event: self._show_context_menu(keyboard=False, event=_event))
+        _bind_report_list_context_menu(self.list_ctrl, lambda event: self._show_context_menu(keyboard=False, event=event))
         self.Bind(wx.EVT_CHAR_HOOK, self._on_char_hook)
         self.Bind(wx.EVT_CLOSE, self._on_close)
 
@@ -9242,6 +9983,103 @@ class ScheduledRecordingsDialog(wx.Dialog):
         # but an empty window on a dialog that was never populated reads like
         # "you have no recordings scheduled" even when you do.
         self.refresh()
+        self.list_ctrl.SetFocus()
+
+    def _skip_occurrence(self, _event):
+        from background_tasks import start_operation
+        jobs = self._selected_jobs()
+        if len(jobs) != 1:
+            return
+        job = jobs[0]
+        if message_box(_("Skip this occurrence of {title}?").format(title=job.get("display_title") or job.get("title", "")),
+                       _("Skip This Occurrence"), wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION, parent=self) != wx.YES:
+            return
+        def done(successor, error):
+            self.refresh()
+            if error:
+                message_box(str(error), _("Scheduled Recordings"), wx.OK | wx.ICON_ERROR, parent=self)
+            else:
+                message_box(_("Next recording: {time}").format(time=self.parent_frame._schedule_window_label(successor)),
+                            _("Scheduled Recordings"), wx.OK | wx.ICON_INFORMATION, parent=self)
+        start_operation(self, "skip-occurrence",
+                        lambda: self.scheduler.skip_occurrence(job["id"], expected_start=job["start_ts"]), done, wx.CallAfter)
+
+    def _recover_archive(self, _event):
+        from background_tasks import start_operation
+        import programme_reminders
+        import recording_limits
+        jobs = self._selected_jobs()
+        if len(jobs) != 1:
+            return
+        job = jobs[0]
+        owner = self.parent_frame
+        channels = owner.all_channels
+        def prepare():
+            current = self.scheduler.get_job(job["id"])
+            if not current or current.get("status") not in {dvr.STATUS_MISSED, dvr.STATUS_FAILED, dvr.STATUS_PARTIAL}:
+                raise ValueError(_("Select a missed, failed or partial recording."))
+            channel = programme_reminders.resolve_channel(
+                {"channel_key": programme_reminders.channel_key(current.get("channel"))}, channels)
+            if channel is None:
+                raise ValueError(_("Channel Not Found"))
+            pre = int(current.get("pre_padding_minutes") or 0)
+            post = int(current.get("post_padding_minutes") or 0)
+            start = datetime.datetime.fromtimestamp(float(current["start_ts"]) + pre * 60, datetime.timezone.utc)
+            end = datetime.datetime.fromtimestamp(float(current["stop_ts"]) - post * 60, datetime.timezone.utc)
+            if (end <= start or end >= datetime.datetime.now(datetime.timezone.utc)
+                    or not owner._channel_has_catchup(channel) or not owner._within_catchup_window(channel, start)):
+                raise ValueError(_("This programme is unavailable in the channel archive."))
+            show = dict(current.get("program") or {}, from_schedule=True, schedule_padding=(pre, post),
+                        title=current.get("title", ""),
+                        start=start.strftime("%Y%m%d%H%M%S"), end=end.strftime("%Y%m%d%H%M%S"))
+            recording_limits.check_start(owner.config, channel.get("url", ""), {"channel": channel},
+                                         owner.recorder.list_active())
+            if IPTVClient._single_stream_provider_busy(owner, channel.get("url", "")):
+                raise ValueError(IPTVClient._single_stream_provider_refusal(owner))
+            return channel, show, owner._prepare_archive_download(channel, show)
+        def ready(result, error):
+            if not error and owner.all_channels is not channels:
+                error = _("The channel list changed. Try again.")
+            if error:
+                message_box(str(error), _("Catch-up Download"), wx.OK | wx.ICON_INFORMATION, parent=self)
+                return
+            channel, show, prepared = result
+            try:
+                recording_limits.check_start(owner.config, channel.get("url", ""), {"channel": channel},
+                                             owner.recorder.list_active())
+            except RuntimeError as error:
+                message_box(str(error), _("Catch-up Download"), wx.OK | wx.ICON_WARNING, parent=self)
+                return
+            owner._download_catchup_programme(channel, show, prepared=prepared)
+        start_operation(self, "recover-archive", prepare, ready, wx.CallAfter)
+
+    def _edit_weekdays(self, _event=None):
+        jobs = self._selected_jobs()
+        if len(jobs) != 1 or jobs[0].get('status') != dvr.STATUS_SCHEDULED or jobs[0].get('repeat') == 'series':
+            message_box(_("Select one pending recording that is not a series rule."),
+                        _("Scheduled Recordings"), wx.OK | wx.ICON_INFORMATION, parent=self)
+            return
+        from planning_tools_ui import weekdays
+        from background_tasks import start_operation
+        job = jobs[0]
+        days = weekdays(self, job.get('weekdays', []))
+        if days is None:
+            return
+        scheduler = self.parent_frame._ensure_dvr_scheduler()
+        def done(_result, error):
+            if error:
+                message_box(str(error), _("Scheduled Recordings"), wx.OK | wx.ICON_ERROR, parent=self)
+            self.refresh()
+        start_operation(self, 'repeat-days', lambda: scheduler.set_weekdays(job['id'], days), done, wx.CallAfter)
+
+    def _show_conflicts(self, _event=None):
+        jobs = self._selected_jobs()
+        if len(jobs) == 1:
+            from recording_conflicts_ui import show_conflicts
+            show_conflicts(self.parent_frame, copy.deepcopy(jobs[0]))
+        else:
+            message_box(_("Select a scheduled recording first."), _("Recording Conflicts"),
+                        wx.OK | wx.ICON_INFORMATION, parent=self)
 
     def _edit_times(self, event=None):
         jobs = self._selected_jobs()
@@ -9254,8 +10092,15 @@ class ScheduledRecordingsDialog(wx.Dialog):
 
     def _on_char_hook(self, event):
         key = event.GetKeyCode()
+        search = getattr(self, "schedule_filter", None)
+        focus = wx.Window.FindFocus() if search is not None else None
         if key == wx.WXK_ESCAPE:
             self.Close()
+        elif search is not None and key in (ord("F"), ord("f")) and event.ControlDown():
+            search.SetFocus()
+            search.SelectAll()
+        elif search is not None and focus is not None and (focus is search or search.IsDescendant(focus)):
+            event.Skip()  # Keep text editing keys inside the search box.
         elif key in (ord("A"), ord("a")) and event.ControlDown():
             self._select_all()
         elif key in (wx.WXK_DELETE, wx.WXK_NUMPAD_DELETE):
@@ -9272,15 +10117,6 @@ class ScheduledRecordingsDialog(wx.Dialog):
             event.Skip()
 
     def _show_context_menu(self, keyboard: bool, event=None):
-        menu = wx.Menu()
-        refresh_item = menu.Append(wx.ID_ANY, _("Refresh"))
-        menu.Bind(wx.EVT_MENU, lambda _event: self.refresh(), refresh_item)
-        if self.list_ctrl.GetItemCount():
-            menu.AppendSeparator()
-            cancel_item = menu.Append(wx.ID_ANY, _("Cancel"))
-            menu.Bind(wx.EVT_MENU, self._on_cancel_selected, cancel_item)
-            delete_item = menu.Append(wx.ID_ANY, _("Delete") + "\tDel")
-            menu.Bind(wx.EVT_MENU, self._on_delete_selected, delete_item)
         pos = wx.DefaultPosition
         if keyboard:
             idx = self.list_ctrl.GetFirstSelected()
@@ -9293,6 +10129,41 @@ class ScheduledRecordingsDialog(wx.Dialog):
                     LOG.debug("ScheduledRecordingsDialog._show_context_menu: ignored exception", exc_info=True)
         else:
             _context_row_index(self.list_ctrl, event, keep_multi_selection=True)
+        menu = wx.Menu()
+        refresh_item = menu.Append(wx.ID_ANY, _("Refresh"))
+        menu.Bind(wx.EVT_MENU, lambda _event: self.refresh(), refresh_item)
+        if self.list_ctrl.GetItemCount():
+            menu.AppendSeparator()
+            cancel_item = menu.Append(wx.ID_ANY, _("Cancel"))
+            menu.Bind(wx.EVT_MENU, self._on_cancel_selected, cancel_item)
+            delete_item = menu.Append(wx.ID_ANY, _("Delete") + "\tDel")
+            menu.Bind(wx.EVT_MENU, self._on_delete_selected, delete_item)
+            jobs = self._selected_jobs()
+            if jobs and all(job.get("status") == dvr.STATUS_SCHEDULED and not dvr.paused_occurrence(job)
+                            and job.get("start_ts", 0) > time.time() for job in jobs):
+                item = menu.Append(wx.ID_ANY, _("Export Selected Recordings to Calendar..."))
+                from planning_tools_ui import export_recordings
+                menu.Bind(wx.EVT_MENU, lambda event: export_recordings(self, jobs), item)
+            if len(jobs) == 1:
+                job = jobs[0]
+                if job.get("status") == dvr.STATUS_SCHEDULED:
+                    from recording_edits_ui import padding_dialog, find_airing
+                    item = menu.Append(wx.ID_ANY, _("Padding for This Recording..."))
+                    menu.Bind(wx.EVT_MENU, lambda e: padding_dialog(self, self.parent_frame, job, self.refresh), item)
+                    item = menu.Append(wx.ID_ANY, _("Find Another Airing..."))
+                    menu.Bind(wx.EVT_MENU, lambda e: find_airing(self, self.parent_frame, job, self.refresh), item)
+                if ((job.get("repeat") in dvr.TIME_REPEATS and job.get("status") in dvr.ACTIVE_STATUSES)
+                        or (job.get("status") != dvr.STATUS_CANCELED and job.get("repeat") == "series")
+                        or job.get("series_source")):
+                    from planning_tools_ui import pause_rule
+                    item = menu.Append(wx.ID_ANY, _("Pause Recording Rule..."))
+                    menu.Bind(wx.EVT_MENU, lambda event: pause_rule(self, job), item)
+                if job.get("status") == dvr.STATUS_SCHEDULED and job.get("repeat") in dvr.TIME_REPEATS:
+                    item = menu.Append(wx.ID_ANY, _("Skip This Occurrence"))
+                    menu.Bind(wx.EVT_MENU, self._skip_occurrence, item)
+                if job.get("status") in {dvr.STATUS_MISSED, dvr.STATUS_FAILED, dvr.STATUS_PARTIAL}:
+                    item = menu.Append(wx.ID_ANY, _("Recover from Channel Archive..."))
+                    menu.Bind(wx.EVT_MENU, self._recover_archive, item)
         try:
             self.list_ctrl.PopupMenu(menu, pos)
         finally:
@@ -9309,8 +10180,15 @@ class ScheduledRecordingsDialog(wx.Dialog):
             dvr.STATUS_FAILED: _("Failed"),
             dvr.STATUS_MISSED: _("Missed"),
             dvr.STATUS_CANCELED: _("Canceled"),
+            dvr.STATUS_SKIPPED: _("Skipped"),
         }
         return labels.get(status, status or "")
+
+    def _queue_schedule_search(self, _event):
+        pending = getattr(self, "_schedule_search_timer", None)
+        if pending is not None:
+            pending.Stop()
+        self._schedule_search_timer = wx.CallLater(130, lambda: self and not self.IsBeingDeleted() and self.refresh())
 
     def refresh(self):
         # Keep the row the user was on, and never take the focus: the dialog is
@@ -9322,12 +10200,20 @@ class ScheduledRecordingsDialog(wx.Dialog):
         top = self.list_ctrl.GetTopItem()
         top_id = str(self.jobs[top].get("id") or "") if 0 <= top < len(self.jobs) else ""
         self.jobs = self.scheduler.list_jobs(include_done=True)
+        if hasattr(self, "schedule_filter"):
+            from planning_tools import filter_recording_schedule
+            index = self.schedule_view.GetSelection()
+            view = ("all", "week", "problems", "paused")[max(0, index)]
+            self.jobs = filter_recording_schedule(self.jobs, self.schedule_filter.GetValue(), view, time.time())
         self.list_ctrl.DeleteAllItems()
         for job in self.jobs:
             idx = self.list_ctrl.InsertItem(self.list_ctrl.GetItemCount(), self.parent_frame._schedule_window_label(job))
             self.list_ctrl.SetItem(idx, 1, str(job.get("title") or ""))
             self.list_ctrl.SetItem(idx, 2, str(job.get("channel_name") or ""))
-            self.list_ctrl.SetItem(idx, 3, self._status_label(str(job.get("status") or "")))
+            status = self._status_label(str(job.get("status") or ""))
+            if job.get("status") == dvr.STATUS_SCHEDULED and dvr.paused_occurrence(job):
+                status = _("Paused")
+            self.list_ctrl.SetItem(idx, 3, status)
             self.list_ctrl.SetItem(idx, 4, self.parent_frame._recording_format_label(str(job.get("format") or "")))
             if job.get("status") in {dvr.STATUS_RECORDING, dvr.STATUS_STOPPING}:
                 font = self.list_ctrl.GetItemFont(idx)
@@ -9418,6 +10304,7 @@ class ScheduledRecordingsDialog(wx.Dialog):
 
     def _on_close(self, event):
         try:
+            self.closed = True
             self.parent_frame._dvr_dialog = None
         except Exception:
             LOG.debug("ScheduledRecordingsDialog._on_close: ignored exception", exc_info=True)
@@ -9472,7 +10359,7 @@ class ChannelEPGDialog(wx.Dialog):
         self.list_ctrl.Bind(wx.EVT_LIST_ITEM_SELECTED, lambda _evt: self._update_description())
         self.list_ctrl.Bind(wx.EVT_CHAR_HOOK, self._on_list_key)
         # Right-click / Shift+F10 / Applications key on a programme row.
-        self.list_ctrl.Bind(wx.EVT_CONTEXT_MENU, lambda _evt: self._show_context_menu(_evt))
+        _bind_report_list_context_menu(self.list_ctrl, self._show_context_menu)
         self.description_field.Bind(wx.EVT_CHAR_HOOK, self._on_description_key)
         self._update_description()
         
@@ -9537,6 +10424,13 @@ class ChannelEPGDialog(wx.Dialog):
             reminder_item = menu.Append(wx.ID_ANY, _("Set Reminder..."))
             menu.Bind(wx.EVT_MENU, lambda event: self.reminder_callback(
                 self.channel, self._selected_programme()), reminder_item)
+        calendar_item = menu.Append(wx.ID_ANY, _("Export to Calendar..."))
+        def export_calendar(_event):
+            from planning_tools_ui import export_programme
+            program = self._selected_programme()
+            if program:
+                export_programme(self, self.channel, program)
+        menu.Bind(wx.EVT_MENU, export_calendar, calendar_item)
         schedule_item = menu.Append(wx.ID_ANY, _("Schedule Recording"))
         schedule_item.Enable(self.schedule_callback is not None)
         menu.Bind(wx.EVT_MENU, self._on_schedule, schedule_item)

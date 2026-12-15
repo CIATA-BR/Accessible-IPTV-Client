@@ -115,7 +115,7 @@ class DiskWindow:
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         self.max_bytes, self.seconds, self.used = max_bytes, seconds, 0
-        self.files, self.timeline, self._known = OrderedDict(), [], {}
+        self.files, self.timeline, self._known = OrderedDict(), (), {}
         self._last_end, self._active, self._manifest = 0.0, None, None
         self.closed, self.ended, self.error = False, False, ''
         self.target_duration = None
@@ -125,7 +125,7 @@ class DiskWindow:
     def _remove(self, name):
         (self.directory / name).unlink(missing_ok=True)
         self.used -= self.files.pop(name)
-        self.timeline = [row for row in self.timeline if row.name != name]
+        self.timeline = tuple(row for row in self.timeline if row.name != name)
 
     def begin(self, name):
         with self._lock:
@@ -227,8 +227,7 @@ class DiskWindow:
                     timeline.append(Segment(name, seq, start, dur, self.files[name], discontinuity))
                 start += dur
             self._known, self._last_end = known, start
-            self.timeline = timeline
-            self.ended = '#EXT-X-ENDLIST' in text and rows[-1][1] in self.files
+            ended = '#EXT-X-ENDLIST' in text and rows[-1][1] in self.files
             if timeline:
                 cutoff = timeline[-1].end - self.seconds
                 by_name = {row.name: row for row in timeline}
@@ -236,11 +235,15 @@ class DiskWindow:
                     row = by_name.get(name)
                     if (row is None and int(name[4:-3]) < first) or (row is not None and row.end <= cutoff):
                         self._remove(name)
+                timeline = [row for row in timeline if row.name in self.files]
+            self.timeline = tuple(timeline)
+            self.ended = ended
             self.changed.notify_all()
 
     def snapshot(self):
-        with self._lock:
-            return tuple(self.timeline)
+        # Writers replace the tuple under the disk lock. The player can read
+        # the last published positions even while a disk operation is blocked.
+        return self.timeline
 
     def read(self, name, offset):
         with self._lock:
@@ -585,6 +588,9 @@ class LiveBufferSession:
         with self._lease_lock:
             self._leases -= 1
             last = self._leases == 0
+            if last:
+                # Reject new readers before releasing the admission lock.
+                self._closed.set()
         if last:
             self.close()
 
@@ -592,7 +598,8 @@ class LiveBufferSession:
         with self._close_lock:
             if self._shutdown_finished.is_set():
                 return
-            self._closed.set()
+            with self._lease_lock:
+                self._closed.set()
             try:
                 if self.process is not None and self.process.poll() is None:
                     self.process.terminate()
@@ -621,7 +628,11 @@ class LiveBufferSession:
                     except OSError:
                         LOG.debug('Buffer socket already closed', exc_info=True)
             self._server.shutdown()
-            self._server.server_close()
+            try:
+                self._server.server_close()
+            except OSError:
+                self.cleanup_failed = True
+                LOG.warning('Could not close the live buffer server', exc_info=True)
             self._server_thread.join(timeout=2)
             try:
                 self._temp.cleanup()
@@ -658,8 +669,12 @@ class LiveBufferRegistry:
         atexit.register(self.close)
 
     def put(self, url, headers, session):
-        with self._lock:
-            for value in self._sessions.values():
+        # Keep exclusive ingest admission, without making GUI ownership
+        # checks wait for the filesystem to remove an old cache.
+        with self.ingest_gate:
+            with self._lock:
+                sessions = tuple(self._sessions.values())
+            for value in sessions:
                 if value.cleanup_failed:
                     if not value._shutdown_finished.is_set():
                         raise BufferError('previous source is still active')
@@ -668,13 +683,15 @@ class LiveBufferRegistry:
                         value.cleanup_failed = False
                     except OSError as err:
                         raise BufferError('old cache remains locked') from err
-            for key in [k for k, v in self._sessions.items() if v._shutdown_finished.is_set()]:
-                self._sessions.pop(key)
-                self._sources.pop(key)
-            key = source_key(url, headers)
-            if key in self._sessions and self._sessions[key] is not session:
-                raise BufferError('source already owned')
-            self._sessions[key], self._sources[key] = session, url
+            with self._lock:
+                for key in [k for k, v in self._sessions.items() if v._shutdown_finished.is_set()
+                            and not v.cleanup_failed]:
+                    self._sessions.pop(key)
+                    self._sources.pop(key)
+                key = source_key(url, headers)
+                if key in self._sessions and self._sessions[key] is not session:
+                    raise BufferError('source already owned')
+                self._sessions[key], self._sources[key] = session, url
 
     def find(self, url, headers=None):
         with self._lock:
@@ -700,13 +717,15 @@ class LiveBufferRegistry:
             if session.window.error:
                 raise BufferError('unhealthy buffered input')
             lease = session.acquire()
-            try:
-                local, _ = session.cursor(protected=True)
-                lease.cursor_name = urlsplit(local).path.split('/')[2]
-                return local, {}, lease
-            except Exception:
-                lease.release()
-                raise
+        # The lease keeps the source alive while its disk window is read.
+        # The registry lock protects only lookup and admission state.
+        try:
+            local, _ = session.cursor(protected=True)
+            lease.cursor_name = urlsplit(local).path.split('/')[2]
+            return local, {}, lease
+        except Exception:
+            lease.release()
+            raise
 
     def has_provider(self, provider):
         from catchup_urls import single_stream_provider_key

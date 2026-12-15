@@ -70,7 +70,7 @@ Kategori listesi, oynatma listelerinizdeki kanal gruplarını tutar. İlk satır
 
 ### Arama {#search}
 
-Kanal listesini süzmek için Ara alanına yazın, sonra süzmeyi uygulayıp devam etmek için Enter'a ya da Tab'a basın. Tüm kanallar içinde aramak program rehberine de bakar; bir program adıyla arama onu yayınlayan kanalları listeleyebilir. Alanı boşaltın ve tüm kategoriyi yeniden görmek için Enter'a basın.
+Kanal adını veya bir bölümünü yazıp Enter ya da Tab tuşuna basın. Kategorinin tamamını yeniden görmek için alanı temizleyip Enter tuşuna basın. Yayındaki bir programı adına göre aramak için Ctrl+W tuşlarına basıp filtreyi kullanın.
 
 ### Kanal listesi {#channel-list}
 
@@ -101,6 +101,8 @@ Sık kullanılanlar sağlayıcı ve kanala göre saklanır, yayın adresine gör
 
 Görünüm > Son İzlenenler, oynattığınız kanalları listeler. Görünüm > Önceki Kanal (Ctrl+0) bundan önce izlediğiniz kanala geri döner.
 
+Favori listelerinde tek bir listeyi kanal sırasını koruyarak dışa aktarabilirsiniz. Akış adresleri ve oturum açma bilgileri dosyaya alınmaz. Diğer bilgisayarda listeyi yeni bir adla içe aktarın. Eşleşmeleri kontrol edin ve birden fazla aday varsa yerel kanalı seçin. Eşleştirilmemiş kanallar yerlerini korur ve daha sonra eşleştirilebilir.
+
 ## İstek üzerine video {#video-on-demand}
 
 Görünüm > İstek üzerine video (filmler && diziler), kategori listesini canlı kanallardan sağlayıcınızın filmlerine ve dizilerine çevirir. Kategoriler, sağlayıcının kategorisiyle birlikte Movies ya da Series olarak adlandırılır. Bir dizi seçmek bölümlerini sezon ve bölüm sırasıyla listeler. Bir filmi ya da bölümü oynatmak için Enter'a basın.
@@ -110,6 +112,10 @@ Görünüm > Canlı TV && Geri izleme canlı kanallara döner. Geçişte arama a
 İstek üzerine video, kataloğunu düzgün anlatan Xtream Codes hesaplarıyla en iyi çalışır. Düz M3U listelerinde program filmleri ve dizileri grup adlarından ve bölüm numaralandırmasından tanır.
 
 Oynatıcı > Sonraki Bölümü Otomatik Oynat varsayılan olarak kapalıdır. Açıkken normal biçimde biten bir bölümden sonra, belirlenen sonraki bölüm için on saniyelik geri sayım başlar. Şimdi Oynat hemen başlatır; İptal veya Escape devamı durdurur. Elle durdurma veya erken oynatma hatası bunu başlatmaz. Oynatma veya liste değişikliği geçersiz kalan devam isteğini iptal eder; sonraki bölüm kesin olarak belirlenemiyorsa oynatma biter.
+
+Oynatma > Önceki Bölüm (Ctrl+PageUp) ve Sonraki Bölüm (Ctrl+PageDown) geçerli dizinin bölümleri arasında geçiş yapar. Kısayollar değiştirilebilir. Arama sırasında oynatma sürer. Kullanılamayan veya belirsiz bir bölüme geçilmez. Yeni oynatma ya da liste değişikliği önceki aramayı geçersiz kılar.
+
+İzlemeye Devam Et, isteğe bağlı video veya kayıt türünü seçmenizi sağlar. Yerel konumlar ayrı saklanır. Denetim, yalnızca yapılandırılan klasörleri arka planda tarar ve dosya yolu ile özelliklerinin eşleşmesini gerektirir. Eksik veya değiştirilmiş dosyalar oynatılmaz. Konumları kaldırma veya temizleme yalnızca seçilen türü etkiler.
 
 ## Oynatma listesi yöneticisi {#playlist-manager}
 
@@ -163,6 +169,8 @@ Rehber ayrıca zaman zaman kendiliğinden, sessizce tazelenir. Kanallar, rehberl
 
 ### Şimdi yayında {#whats-on-now}
 
+Saate Göre Yayın Akışı penceresinde yerel tarih ve saati girin. Tüm kanalları, sık kullanılanları veya adlandırılmış bir listeyi seçip Programları Göster düğmesine basın. Her satırda kanal, program adı, başlangıç ve bitiş saatleri yer alır. Seçili program için kayıt ya da hatırlatıcı ayarlayabilirsiniz.
+
 Dosya > Şimdi yayında (Ctrl+W) şu an tüm kanallarda yayında olan her programı "program - kanal" biçiminde listeler.
 
 - Harf yazmak, onlarla başlayan ilk programa atlar.
@@ -171,6 +179,8 @@ Dosya > Şimdi yayında (Ctrl+W) şu an tüm kanallarda yayında olan her progra
 - Kayıt zamanla, ya da programın menüsü, kaydını zamanlar.
 - Escape pencereyi kapatır.
 
+Saate göre yayın rehberinde bir satır seçip Program ayrıntıları komutunu açın. Rehberde varsa açıklamayı, bölüm adını ve numarasını okuyabilirsiniz. Escape ile seçili satıra dönersiniz.
+
 ### Kanal rehberi (EPG'yi görüntüle) {#channel-epg}
 
 Bir kanalın menüsündeki EPG'yi görüntüle..., o kanalın programlarını yayında olandan rehberin sonuna kadar listeler. Yayında olan program ilk sırada gelir.
@@ -178,6 +188,12 @@ Bir kanalın menüsündeki EPG'yi görüntüle..., o kanalın programlarını ya
 - Tab, liste ile vurgulanan programın açıklaması arasında geçiş yapar.
 - Bir programda Uygulamalar tuşu ya da Shift+F10 Kayıt zamanla sunar.
 - Escape pencereyi kapatır.
+
+Hatırlatmada 5 Dakika Sonra Yeniden Hatırlat ve başlangıçtan önce Program Başladığında Hatırlat seçenekleri bulunur. Erteleme kaydedilir ve yeniden başlatmada korunur; program bitmeden önce olmalıdır. Kapat bildirimi onaylar. Uygulama çalışmalıdır; hatırlatmalar bilgisayarı uyandırmaz.
+
+Programın bağlam menüsündeki veya seçili hatırlatmadaki Takvime Dışa Aktar komutu bir .ics dosyası kaydeder. Başlığı, kanalı, başlangıç ve bitişi UTC olarak içerir; takvim bunları kendi saat diliminde gösterebilir. Kayıt veya bilgisayar uyandırma planlamaz ve oynatmayı başlatmaz.
+
+Program hatırlatmalarında rehber değişikliklerini inceleyerek eski ve yeni yayın saatlerini karşılaştırın ve istediğiniz değişikliği onaylayın. Ertelenmiş bir uyarının yeni başlangıç saatine göre erteleme süresini koruyabilir veya alışılmış ön bildirim süresine dönebilirsiniz. Rehber güncellemelerinden sonra haberdar olmak için bildirim kutusunu işaretleyin.
 
 ## Geri izleme {#catch-up}
 
@@ -234,6 +250,8 @@ Sesi kapat / aç, oynatmayı veya kaydı duraklatmadan yerleşik oynatıcının 
 
 Yerleşik oynatıcının Oynatma menüsündeki Adlandırılmış Yer İşareti Ekle, isteğe bağlı içerik veya yerel kaydın geçerli konumunu kaydeder. İçerik içinde gezinme ve bilinen süre gerekir. Adlandırılmış Yer İşaretleri geçerli içeriğin işaretlerini listeler: Enter veya Yer İşaretine Git konuma gider; Yeniden Adlandır ve Sil seçili girdiyi yönetir. Aynı içerikte adlar benzersiz olmalıdır. Otomatik sürdürme konumundan bağımsız olarak toplam 1000 yer işareti kaydedilebilir.
 
+Yerel arabellek etkinken Oynatma > Son dakikaları kaydet, seçtiğiniz bölümü yeni bir MPEG-TS dosyasına kaydeder. Süreyi saniye olarak girip bir dosya adı seçin. Tam parçalar kullanıldığı için kayıt biraz daha erken başlayabilir. Dışa aktarmayı iptal edebilirsiniz.
+
 ### Ses parçaları {#audio-tracks}
 
 Kanallar birkaç ses parçası taşıyabilir: başka diller ya da sesli betimleme gibi. Sonraki parçaya geçmek için A'ya basın, Oynatma > Ses parçası'nı kullanın ya da Tab ile Ses parçası seç'e gidin; o, oynayan parçayı her zaman adlandırır.
@@ -242,9 +260,18 @@ Seçtiğiniz bir parça o kanal için hatırlanır ve gelecek sefer geri gelir. 
 
 ### Altyazı seslendirme {#subtitle-speech}
 
+Yerel bir MKV kaydı oynatılırken oynatma menüsünden **Gömülü altyazı parçasını seslendir** seçeneğini açıp dili ve parçayı seçin. Altyazı seslendirme açıksa metin kayıtla eş zamanlı okunur. Geçerli veya önceki altyazıyı tekrar dinleyebilirsiniz. Görüntü tabanlı parçalar listede belirtilir. Altyazı kaynağını değiştirmek veya oynatmayı durdurmak bu parçanın seslendirilmesini sonlandırır.
+
 Akış sağladığında altyazı metni videoda görünür. Oynatma > Altyazı Dosyasını Yükle harici bir altyazı dosyasını kabul eder. Oynatma > Altyazıları seslendir (Shift+S) seçeneğini açtığınızda seçili ses, yüklenen SRT, ASS, SSA veya WebVTT dosyasındaki her altyazıyı göründüğü anda okur; oynatıcı penceresi gizliyken de. Geçerli altyazı ayrıca oynatıcı denetimlerinin sonunda metin olarak gösterilir. Yerleşik oynatıcı, akışın kendisiyle gelen altyazıları henüz seslendiremez.
 
 Oynatma > Geçerli altyazıyı oku (C), ekrandaki altyazıyı, ekranda altyazı yoksa son gösterileni okur. Oynatma > Önceki altyazı (Page Up) ve Sonraki altyazı (Page Down), daha önce gösterilen altyazılar arasında gezinir; böylece kaçırdığınız bir satırı yeniden dinleyebilirsiniz. Hiçbir zaman oynatmanın önüne geçip okumazlar ve Altyazıları seslendir açık da olsa kapalı da olsa çalışırlar. Windows’ta Seçenekler > Altyazı seslendirme > Uygulama sesinin konuşma hızı… ile -10 ile 10 arasında bir değer seçilebilir; 0 normal hızdır. Bu ayar oynatma hızını veya ekran okuyucu ayarlarını değiştirmez.
+
+Oynatma > Altyazı Zamanlaması (Ctrl+Shift+T), her iki yönde en çok on dakikalık kaydırmayı 500 ms adımlarla milisaniye cinsinden ayarlar. Pozitif değerler altyazı dosyalarının gösterimini ve okunmasını geciktirir. Sıfırla sıfır değerini ayarlar; İptal önceki değeri korur. Yeni medya ayarı sıfırlar. Medya ve ekran okuyucu hızı değişmez.
+
+Yerel kayıt oynatılırken oynatma menüsünden yüklenmiş altyazı dosyasında veya gömülü metin izinde sözcük arayabilirsiniz. Bir sonucu seçip Enter tuşuna basarak o konuma gidin. Kayıt oynatma hızını 0,75× ile 2× arasında ayarlayabilirsiniz. 1× hızına dönmek için normal hızı seçin.
+
+Oynatma menüsünde **Altyazı dökümünü kaydet**, yüklenen metin parçasını zaman damgalarıyla dışa aktarır. Arama sonuçlarında satırları seçip **Seçili altyazıları kaydet** komutunu kullanın. Bir konuma gitmek için tek bir satır seçip Enter tuşuna basın.
+
 ### Ses çıkış cihazı {#audio-output-device}
 
 Oynatma > Ses çıkış cihazı... (D), oynatıcının hangi hoparlörleri ya da kulaklıkları kullanacağını seçer; örneğin TV sesini ekran okuyucunuzdan uzak tutmak için. Sistem varsayılanı, Windows'un varsayılan cihazını izler. Seçim hatırlanır.
@@ -278,6 +305,10 @@ Kayıtlar aynı seçimi izler. Yalnızca ses kaydı duyacağınız tek parçayı
 
 ## Kayıtlar {#recordings}
 
+Kayıt kitaplığında bir veya birkaç kayıt seçip oynatma sırasına ekleyin. Sıralamayı gözden geçirmek için kuyruğu açın. Ctrl+Yukarı veya Aşağı Ok seçili kaydı taşır, Delete ise listeden kaldırır. Her kayıt baştan oynatılır. Oynatıcıdaki durdurma komutu sırayı durdurur. Geçerli kayıt bittiğinde durdurmayı da seçebilirsiniz. Dosya bulunamazsa, değişmişse veya kayıt hâlâ sürüyorsa sıra durur. **Kaydın bölümleri** altında başlığına ve başlangıç zamanına göre bir bölüm seçin ve o bölüme gitmek için Enter tuşuna basın.
+
+Kayıt kitaplığında bir dosya seçip kayıt sorunlarının zamanlarını açın. İstediğiniz sorun üzerinde Enter tuşuna basarak yerleşik oynatıcıyı o noktadan başlatın. Tahmini zamanlar ayrıca belirtilir. Bu işlem için dosyayla eşleşen bir kayıt günlüğü gerekir.
+
 Program, siz başka bir şey izlerken ya da hiçbir şey oynamazken herhangi bir kanalı dosyaya kaydedebilir.
 
 - Kayıtlar > Kaydı başlat (Ctrl+Shift+R) vurgulanan kanalı kaydeder. Yeniden basıldığında durur.
@@ -289,7 +320,7 @@ Program, siz başka bir şey izlerken ya da hiçbir şey oynamazken herhangi bir
 
 Yerleşik oynatıcıda izlediğinizi kaydetmek sağlayıcıyla aynı bağlantıyı kullanır; bir kerede yalnızca bir akışa izin veren hesaplarda bile çalışır.
 
-Bir kaydı durdurmak, dosyası tamamlanırken biraz sürebilir. Uygulamadan çıkıldığında hâlâ süren kayıtlar da durdurulur; program önce dosyalarını tamamlamaları için onlara kısa bir süre tanır.
+Kaydı durdurduğunuzda veya uygulamadan çıktığınızda dosyanın yazımını tamamlaması için süre tanınır. Bu süre dosyaya ve kayıt biçimine bağlıdır.
 
 Kayıtlar > Kayıt alanı izleme, kayıt sırasında boş alanı beş saniyede bir denetler. Uyarı varsayılan olarak 1024 MiB altında etkindir. Otomatik durdurma başlangıçta kapalıdır; açıp başlangıçta 256 MiB olan eşiği seçerek sürücü dolmadan dosyaların düzgün kapatılmasını isteyebilirsiniz. Uyarı eşiği durdurma eşiğinden düşük olamaz. Aynı sürücüye yapılan kayıtlar için ortak bir uyarı verilir; durdurma etkinse etkilenen tüm kayıtlar durdurulur. Denetim alan ayırmaz ve dolu veya bağlantısı kesilmiş bir sürücüde dosyaların kapanacağını garanti etmez.
 
@@ -299,16 +330,26 @@ Başlık, kanal veya tarihe göre arayın. Oynat / Sürdür dosyayı açar ve va
 
 Kayıt Çöp Kutusuna Taşı dosyayı kendi kayıt klasöründeki uygulama çöp kutusuna taşır; disk alanı boşaltmaz. Silinen Kayıtları Göster bu dosyaları listeler. Kaydı Geri Yükle, mevcut dosyaların üzerine yazmadan dosyayı özgün klasörüne döndürür. Bu görünümde Kayıt Dosyasını Sil, onaydan sonra dosyayı kalıcı olarak siler. Zamanlanmış Kayıtlar listesinden bir girdiyi kaldırmak medya dosyasını silmez.
 
+Tüm Kayıt Klasörleri yapılandırılan klasörleri birleştirir. Duruma göre filtreleyin; tarih, başlık, süre veya boyuta göre sıralayın. Azalan sıralamayı tersine çevirir. Ctrl+A görünen tüm satırları seçer; sayı ve toplam boyut gösterilir. Çöp kutusu, kalıcı silme ve geri yükleme çoklu seçimi destekler; oynatma ve yeniden adlandırma tek kayıt gerektirir. Tarama ve filtreleme arka plandadır; kapatma onaylanmış işlemleri iptal etmez.
+
+Kayıt Kitaplığı > Listeyi CSV Olarak Dışa Aktar komutu süzülmüş ve sıralanmış listeyi başlık, kanal, tarih, süre, durum ve boyutla kaydeder. Dosya yolları ve akış adresleri dahil edilmez; metindeki formül önekleri korunur. Kitaplık kapanırken klasörü, aramayı, durum süzgecini ve sıralamayı hatırlar. Silinmiş kayıtlar yeniden açılışta daima gizlidir. Dışa aktarma yalnızca istendiğinde yapılır ve medyayı yeniden taramaz.
+
+Düzenleyicide **Sırayı kaydet**, kalan kayıtları sırasıyla saklar. Aynı pencereden kayıtlı sıra yüklenebilir veya silinebilir. Her dosya sırası geldiğinde denetlenir. Başarılı başlangıç ve bitişler için **Kayıt bildirimleri** bölümünde iletişim kutusu, sesli bildirim veya yalnızca geçmiş seçilebilir. Yerel bir kayıttan kesit almak için adlandırılmış bir yer imi ekleyin, Oynatma menüsünde **Kayıt kesitini kaydet** komutunu seçip sınırları belirtin. Görüntü ve ses arka planda yeni bir MKV dosyasına kaydedilir.
+
 ### Kayıt biçimi {#recording-formats}
 
 Kayıtlar > Kayıt biçimi, kayıtların nasıl saklanacağını seçer:
 
 - Sağlayıcı kalitesi (kopya, MKV): akış, yayımlandığı gibi, tüm ses ve altyazı parçalarıyla. Sağlayıcının gönderdiği her şeyi tutar.
-- Sağlayıcı kalitesi (kopya, MP4): aynı görüntü ve ses, daha çok cihazın oynattığı bir MP4 dosyasında; altyazı ve teletext olmadan.
+- MP4 özgün videoyu kopyalar ve her ses izini 192 kbit/sn hedef bit hızıyla AAC olarak kodlar. Altyazılar ve teletekst eklenmez. MKA tüm ses izlerini özgün kodlamalarıyla kopyalar.
 - x264 yeniden kodlama (MKV ya da MP4): daha küçük, yeniden kodlanmış dosya. Çok daha fazla işlemci zamanı kullanır.
 - Yalnızca ses (MP3 V0, FLAC, WAV, AAC M4A ya da Opus): yalnızca ses; radyo için kullanışlı.
 
 ### Zamanlanmış kayıtlar {#scheduled-recordings}
+
+Planlanmış kayıtlarda **Rehberdeki değişiklikleri incele** seçeneği, programı aynı kanalda ilk başlangıç saatinden altı saat öncesine ve sonrasına kadar arar. Onay vermeden önce saatleri, ek kayıt süresini ve olası çakışmaları kontrol edin. Elle girilmiş ve sabit saatte yinelenen kayıtlar saatlerini korur. Rehber güncellendiğinde bildirim almayı açabilirsiniz. Alternatif yayın araması aynı saatte başka kaynaktaki yayını da gösterir. Hesaba bir sınır atanmışsa gereken bağlantı sayısı ve bu sınır sonuçlarda görünür.
+
+Henüz başlamamış, yinelenen bir kaydın bağlam menüsünden Yalnızca Bu Kaydı Atla seçeneğini kullanın. Onaydan sonra sonraki kaydın saati bildirilir. Kaçırılmış, başarısız veya kısmi bir kaydı, program kanal arşivinde durduğu ve boş bir kayıt bağlantısı bulunduğu sürece ayrı bir dosyaya indirebilirsiniz.
 
 Gelecek bir programı kaydetmek için EPG'yi görüntüle..., Şimdi yayında ya da arama sonuçlarındaki bir program satırında bir program üzerinde Kayıt zamanla'yı seçin. Bir kanalda Kayıt zamanla, önce programı seçebilmeniz için onun rehberini açar.
 
@@ -334,9 +375,21 @@ Windows'ta Kayıtlar > Kayıt Sırasında Otomatik Uykuyu Önle varsayılan olar
 
 Zamanlanmış Kayıtlar İçin Uyandır (Windows) varsayılan olarak kapalıdır. Açıldığında, başlangıç öncesi ek süre dahil sonraki kaydın başlangıcından 60 saniye önce uyandırma zamanlayıcısı ister. Uygulama açık kalmalı, donanım ve Windows güç ayarları uyandırma zamanlayıcılarını desteklemelidir. Kapatılmış bir bilgisayarı açamaz. Zamanlama değişiklikleri ve iptaller zamanlayıcıyı günceller; uygulamadan çıkmak kaldırır.
 
+Zamanlanmış Kayıtlar içindeki Kayıt Çakışmaları, seçilen kaydın zaman payları dahil çakışmalarını listeler. Ayrıntılarda kanal, hesap takma adı ve gerçek kayıt aralığı bulunur. Zamanları Düzenle mevcut düzenleyiciyi açar. Onay penceresi bu ayrıntıları ve Yine de Zamanla seçeneğini sunar. Bilinen bütçe aynı hesabı karşılaştırır; yoksa sağlayıcı sınırı iddiası olmadan zaman çakışmaları gösterilir.
+
+Zamana Göre Planla penceresinde tekrar günlerini seçin veya dizi kuralı olmayan tek bir bekleyen kayıt için Planlanmış Kayıtlar > Seçilen Günlerde Tekrarla komutunu kullanın. Gün seçilmezse kayıt bir kez yapılır. Yeni kaydın ilk başlangıcı seçilen bir güne denk gelmelidir. Sonraki kayıtlar gece yarısını aşan aralıklar ve paylar dahil yerel program saatlerini korur; saat değişiminde var olmayan aralıklar atlanır. Uygulama açık kalmalıdır. Bağlantı sınırları geçerliliğini korur.
+
+Planlanmış kaydın bağlam menüsünden veya çakışma penceresinden Başka bir yayın saati bul komutunu seçin. Arama önümüzdeki 14 günü kapsar. Bölüm numarası eşleşirse aynı bölüm, yalnızca başlık eşleşirse olası tekrar olarak gösterilir. Onaylamadan önce saati ve çakışmaları kontrol edin. Diğer kayıtların saatleri korunur.
+
+Zamanlanmış kayıtların bağlam menüsünde yinelenen bir kayıt veya dizi kuralını belirli tarihler arasında duraklatabilirsiniz. İlk ve son gün araya dahildir. Kayıt sonraki uygun yayında sürer. Arayı daha erken de kaldırabilirsiniz. Birden fazla yaklaşan kaydı seçerek baştaki ve sondaki ek sürelerle birlikte tek bir .ics dosyasına aktarabilirsiniz. Normal çıkışta uygulama süren kaydı durdurmadan önce onay ister ve dosyaları yazmayı tamamlar. Onaylamadan önce, saatleri biliniyorsa atlanacak ilk kaydı ve aradan sonraki ilk kaydı görebilirsiniz.
+
+Zamanlanmış Kayıtlar’da başlığa veya kanala göre filtrelemek için Ctrl+F tuşlarına basın. Gelecek yedi günü, başarısız ve kısmi kayıtları veya duraklatılan kuralları seçin. Tam liste için aramayı temizleyip Tümü’nü seçin.
+
 ### Zamanlama payı {#schedule-padding}
 
 Programlar nadiren tam zamanında başlar ve biter. Kayıtlar > Zamanlama payı..., zamanlanmış bir kaydın bir programdan kaç dakika önce başlayacağını ve bitiminden kaç dakika sonra kaydetmeye devam edeceğini ayarlar. Elle yapılan kayıtlar etkilenmez. Geri izleme indirmeleri de aynı dakikaları kullanır: sağlayıcı sunabildiği sürece sağlayıcıdan istenen arşiv aralığı bu dakikalar kadar genişletilir ve dosya programdan kısa gelirse indirme yeniden denenir.
+
+Bekleyen bir kaydın bağlam menüsünde Bu kaydın ön ve son ek süreleri komutunu seçin. Programın özgün saatleri korunur. Yinelenen kayıtlarda değişikliği sonraki kayıtlara da uygulayabilirsiniz.
 
 ### Kayıtlardan sonra kapatma {#shutdown-after-recordings}
 
@@ -464,9 +517,13 @@ Sorular, hata raporları ve sürüm haberleri:
 - SerrebiProjects Telegram grubu: https://t.me/SerrebiProjects
 - GitHub'da hata raporları ve öneriler: https://github.com/serrebidev/Accessible-IPTV-Client/issues
 
-Yardım > Hakkında..., kullandığınız sürümü gösterir ve ikisine de bağlantı verir. Sorun bildirirken Yardım > Günlüğü ve hata ayıklama bilgilerini kopyala, izlenmesi için gereken ayrıntıları verir.
+Yardım > Hakkında..., kullandığınız sürümü gösterir ve ikisine de bağlantı verir. Sorun bildirirken Yardım > Günlüğü ve hata ayıklama bilgilerini kopyala, izlenmesi için gereken ayrıntıları verir. Yardım > GitHub'da sorun bildir bir başlık ve açıklama ister, ardından GitHub'ın yeni sorun sayfasını ikisi ve sürümünüz doldurulmuş olarak açar; oturum açın ve “Create” düğmesine basın.
+
+Tarayıcı bildirimi açamazsa yeniden deneyebilir veya bildirimi kopyalayarak başlığı ve açıklamayı saklayabilirsiniz.
 
 ## Kişisel araçlar {#personal-tools}
+
+Adlandırılmış bir sık kullanılanlar listesinde kullanılamayan kanalı seçip Kullanılamayan Kanalı Yeniden Eşleştir komutunu kullanın. Yerine kullanacağınız kanalı arayıp seçimi onaylayın. Kanalın listedeki yeri korunur.
 
 Zamanlanmış kayıtlar, hatırlatıcılar ve kayıtlı arama bildirimleri için uygulamayı açık tutun. Hatırlatıcılar ve arama bildirimleri uyuyan bilgisayarı uyandırmaz. Zamanlanmış Kayıtlar bölümündeki seçenek açıksa kayıtlar Windows'ta uyandırma zamanlayıcısı isteyebilir.
 
@@ -477,3 +534,5 @@ Zamanlanmış kayıtlar, hatırlatıcılar ve kayıtlı arama bildirimleri için
 - Şifreli dışa aktarma, medya dosyaları hariç kayıt planlarını, hatırlatıcıları ve arama geçmişini de içerir. İçe aktarma değişecek öğe sayılarını gösterir ve uygulamayı kapatır; bitirmek için yeniden açın. Önce kayıtları ve indirmeleri bitirin. Geçmiş veya önceden başlamış kayıtlar yeniden başlamaz. Eski yedekler yalnızca ayarları değiştirir, yerel planları ve hatırlatıcıları korur.
 
 Görünüm > Bildirim Geçmişi, geçerli oturumda kuyruğa alınan son 200 bildirimi tutar. Ayrıntıları okumak için bir girdi seçin; Yenile listeyi günceller, Ayrıntıları Kopyala metni kopyalar. URL'lerde ve kimlik doğrulama satırlarında tanınabilen giriş bilgileri geçmişte ve kopyalanan metinde gizlenir. Bu, herhangi bir iletinin özel bilgi içermediğini garanti etmez. Geçmişi Temizle onay ister. Uygulama kapanınca geçmiş silinir; mevcut günlük dosyaları değişmez.
+
+Hatırlatma ve arama geçmişi yazımları, yedek şifreleme ve dosya işlemleri arka planda çalışır. Başarısız yazımlarda önceki veriler korunur. Geçersiz durumlu girdiler özgün dosya korunduktan sonra atlanır; koruma başarısızsa değişiklikler engellenir. Kayıt dizininin okuma ve yazma boyut sınırı aynıdır; fazla büyük bir yenisi öncekinin üzerine yazmaz.

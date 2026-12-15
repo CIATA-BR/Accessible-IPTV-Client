@@ -80,7 +80,7 @@ The category list holds the channel groups from your playlists. Its first rows a
 
 ### Searching {#search}
 
-Type in the Search field to filter the channel list, then press Enter or Tab to apply the filter and move on. Searching in All Channels also looks in the programme guide, so a search for a programme title can list the channels showing it. Clear the field and press Enter to see the whole category again.
+Enter a channel name or part of it in Search and press Enter or Tab. Clear the field and press Enter to show the whole category again. To find a programme currently on air by title, press Ctrl+W and use the Filter field.
 
 ### The channel list {#channel-list}
 
@@ -111,6 +111,8 @@ Favorites are stored by provider and channel, not by stream address, so they sur
 
 View > Recently Watched lists channels you have played. View > Previous Channel (Ctrl+0) switches back to the channel you watched before this one.
 
+In Favourite Lists, Export Favourite List saves one ordered list without stream addresses or account credentials. On the other computer, choose Import Favourite List. Review the matches, choose a local channel for ambiguous entries, and enter a new list name. Unresolved entries keep their places and can be linked later.
+
 ## Video on demand {#video-on-demand}
 
 View > Video on Demand (Movies && Series) switches the category list from live channels to your provider's films and series. Categories are named Movies or Series followed by the provider's category. Choosing a series lists its episodes in season and episode order. Press Enter to play a film or an episode.
@@ -120,6 +122,10 @@ View > Live TV && Catch-up switches back to live channels. The search field clea
 Video on demand works best with Xtream Codes accounts, which describe their catalogue properly. For plain M3U playlists the program recognizes films and series from their group names and episode numbering.
 
 Player > Automatically Play the Next Episode is off by default. When enabled, a series episode that finishes normally opens a 10-second countdown before the next identified episode. Play Now starts immediately; Cancel or Escape stops the continuation. A manual stop or an early playback failure does not trigger it. Changing playback or the playlist cancels an outdated continuation; if no unambiguous next episode is available, playback ends.
+
+Playback > Previous Episode (Ctrl+PageUp) and Next Episode (Ctrl+PageDown) switch manually within the current series. These shortcuts are configurable. The current media keeps playing during lookup; an unavailable or ambiguous episode leaves it unchanged. A newer playback or playlist request invalidates the lookup.
+
+Continue Watching now has a Type choice for Video on Demand or Recordings. Local positions remain in a separate store. Checking a recording searches only the configured recording folders in the background and requires its exact path and file signature. Missing or replaced files are not played. Removing or clearing positions affects only the selected type.
 
 ## Playlist Manager {#playlist-manager}
 
@@ -173,6 +179,8 @@ If an imported guide does not show up for a channel, check that the source cover
 
 ### What's on Now {#whats-on-now}
 
+In Programme Guide by Time, enter a local date and time, choose all channels, favourites or a named list, then select Show Programmes. Each row gives the channel, title, start and end. Select a programme to schedule a recording or set a reminder.
+
 File > What's on Now (Ctrl+W) lists every programme on air right now across all channels, as "programme - channel".
 
 - Typing letters jumps to the first programme that starts with them.
@@ -181,6 +189,8 @@ File > What's on Now (Ctrl+W) lists every programme on air right now across all 
 - Schedule Recording, or the programme's menu, schedules a recording of it.
 - Escape closes the window.
 
+In Programme Guide by Time, select a row and choose Programme Details to read the description, episode title and number supplied by the guide. Escape returns to the selected row.
+
 ### Channel guide (View EPG) {#channel-epg}
 
 View EPG, on a channel's menu, lists that channel's programmes from the one on air now to as far as the guide goes. The programme on air now comes first.
@@ -188,6 +198,12 @@ View EPG, on a channel's menu, lists that channel's programmes from the one on a
 - Tab moves between the list and the description of the highlighted programme.
 - The Applications key or Shift+F10 on a programme offers Schedule Recording.
 - Escape closes the window.
+
+A programme reminder offers Remind Again in 5 Minutes and, before the start, Remind at Programme Start. Postponement is saved and survives restart; it must remain before the programme ends. Close dismisses the alert. The application must remain open, and these reminders do not wake the computer.
+
+Export to Calendar on a programme’s context menu, or a selected reminder, saves an .ics file for import into a calendar. It includes title, channel and UTC start/end times, so the calendar can display its own local time. It does not create a recording, start playback or schedule a computer wake.
+
+In Programme Reminders, choose **Review Guide Changes** to compare the original and revised times on the same channel. Select a change and confirm it to keep your usual lead time. For a postponed alert you can keep its offset from the new start or return to the usual lead time. Enable the notification checkbox to hear about changes after guide updates.
 
 ## Catch-up {#catch-up}
 
@@ -244,6 +260,8 @@ Mute / Unmute silences the built-in player without pausing playback or recording
 
 In the built-in player's Playback menu, Add Named Bookmark saves the current position in on-demand media or a local recording. Seeking and a known duration are required. Named Bookmarks lists the current item's bookmarks: Enter or Go to Bookmark jumps to a position; Rename and Delete manage the selected entry. Names must be unique within that item. Up to 1000 bookmarks can be saved in total. These bookmarks are separate from the automatic resume position.
 
+With the local live buffer active, Playback > Save Recent Broadcast saves the last seconds or minutes as a new MPEG-TS file. Choose the duration and a filename. Only complete local segments are used, so the excerpt may start slightly earlier. Cancel stops the export and keeps existing files.
+
 ### Audio tracks {#audio-tracks}
 
 Channels can carry several audio tracks, such as other languages or audio description. Press A to move to the next track, use Playback > Audio Track, or Tab to Choose Audio Track, which always names the track that is playing.
@@ -252,9 +270,18 @@ A track you choose is remembered for that channel and comes back next time. See 
 
 ### Subtitle speech {#subtitle-speech}
 
-Subtitle text appears in the video when the stream provides it. Playback > Load Subtitle File accepts an external subtitle file. Turn on Playback > Speak Subtitles (Shift+S) and the selected voice reads each subtitle of a loaded SRT, ASS, SSA or WebVTT file as it appears, also while the player window is hidden. The current subtitle is also shown as text at the end of the player controls. The built-in player cannot yet read stream-embedded subtitles aloud.
+During playback of a local MKV recording, choose **Playback > Read Embedded Subtitle Track** and select the language and track you want. With **Speak Subtitles** on, the player reads the selected text in time with the recording. You can also review the current or previous cue. Image-based subtitles are identified in the list. Choosing another subtitle source or stopping playback ends reading of this track.
+
+Subtitle text appears in the video when the stream provides it. Playback > Load Subtitle File accepts an external subtitle file. Turn on Playback > Speak Subtitles (Shift+S) and the selected voice reads each subtitle of a loaded SRT, ASS, SSA or WebVTT file as it appears, also while the player window is hidden. The current subtitle is also shown as text at the end of the player controls. The built-in player cannot read subtitles embedded in live streams aloud.
 
 Playback > Read Current Subtitle (C) reads the subtitle on screen, or the last one shown when none is on screen. Playback > Previous Subtitle (Page Up) and Next Subtitle (Page Down) move through the subtitles already shown, so you can hear a line you missed again. They never read ahead of playback, and they work whether Speak Subtitles is on or off. On Windows, Options > Subtitle Speech > Application voice speed adjusts the application voice from -10 to 10 (0 is normal); it does not change playback speed or screen-reader settings.
+
+Playback > Subtitle Timing (Ctrl+Shift+T) adjusts subtitle delay by up to ten minutes in either direction, in milliseconds. The control steps by 500 ms; a positive value delays both display and built-in file-subtitle speech. Reset Timing sets zero; Cancel preserves the previous value. New media resets the adjustment; this does not change media or screen-reader speed.
+
+During local recording playback, choose **Find Text in Recording Subtitles** in the Playback menu. Load a text subtitle file or select an embedded text track, enter a word or phrase, choose a result and press Enter to jump there. **Recording Playback Speed** changes the recording’s speed from 0.75× to 2×. Choose **Normal speed** to return to 1×.
+
+In Playback, **Save Subtitle Transcript** exports the loaded text track with time stamps. In subtitle search results, select one or more rows and choose **Save Selected Subtitles**. To jump to a time, select just one row and press Enter.
+
 ### Audio output device {#audio-output-device}
 
 Playback > Audio Output Device (D) chooses the speakers or headphones the player uses, for example to keep TV sound away from your screen reader. System default follows the Windows default device. The choice is remembered.
@@ -288,6 +315,10 @@ Recordings follow the same choice. An audio-only recording keeps the one track y
 
 ## Recordings {#recordings}
 
+In the Recording Library, select one or more recordings and choose **Add to Playback Queue**. Open **Recording Playback Queue** to review the order. Use Ctrl+Up or Ctrl+Down to move a recording, or Delete to remove it. **Play Queue** plays each recording from the beginning. Stop in the player cancels automatic advancement. **Stop after Current Recording** lets the current file finish. If a file is missing, changed or still recording, the queue pauses at that item. When a recording contains chapters, **Playback > Recording Chapters** lists their names and start times. Select a chapter and press Enter to jump to it.
+
+In the Recording Library, select a file and open Recording Problem Times. Select a problem and press Enter to start the built-in player at that point. Estimated positions are marked. This action requires a matching recording log.
+
 The program can record any channel to a file while you watch something else, or with nothing playing at all.
 
 - Recordings > Start Recording (Ctrl+Shift+R) records the highlighted channel. Pressed again, it stops.
@@ -299,7 +330,7 @@ The program can record any channel to a file while you watch something else, or 
 
 Recording what you are watching in the built-in player uses the same connection to the provider, so it works even with accounts that allow only one stream at a time.
 
-Stopping a recording can take a moment while its file is finalized. When the application exits, any recordings still in progress are also stopped; the program first gives them a short grace period to finalize their files.
+When you stop a recording or close the app, it gives the recording file time to finish writing. The time allowed depends on the file and recording format.
 
 Recordings > Recording Space Monitor checks free space every five seconds while recording. Warning is enabled by default below 1024 MiB. Automatic stopping is off by default; enable it and choose a stop threshold, initially 256 MiB, to request graceful file closure before the drive fills up. The warning threshold must not be lower than the stop threshold. Recordings on the same drive share one warning; if stopping is enabled, all affected recordings are stopped. The check cannot reserve space or guarantee file closure on a full or disconnected drive.
 
@@ -309,16 +340,26 @@ Search by title, channel or date. Play / Resume opens the selected file and offe
 
 Move to Recording Trash moves a file into the application's trash within its recording folder; this does not free disk space. Show Deleted Recordings lists these files. Restore Recording returns a file to its original folder without overwriting an existing file. Delete Recording File in this view permanently deletes it after confirmation. Removing an entry from Scheduled Recordings does not delete the media file.
 
+All Recording Folders combines the configured folders. Filter by status and sort by date, title, duration or file size; Descending reverses the order. Ctrl+A selects all visible rows. Selected count and total size are shown. Trash, permanent deletion and restore support multiple selections; playback and title renaming require one. Disk scans and filtering run in the background; closing the window does not cancel a confirmed file action.
+
+Recording Library > Export List to CSV exports the currently filtered and sorted list with title, channel, date, duration, status and size. It excludes file paths and stream URLs; spreadsheet formula prefixes in text are protected. The library remembers its folder, search, status filter, sort and direction when closed. Deleted Recordings is always off on reopening. Exports run only when requested, without rescanning media.
+
+In the queue editor, **Save Queue** stores the remaining recordings in order under a name. **Load Saved Queue** restores the list and checks each file when its turn comes. Use **Delete Saved Queue** to remove a saved list. **Recording Notifications** in the Recordings menu lets you show a dialog, hear a short announcement, or use Notification History for successful starts and finishes. To save an excerpt, add a named bookmark inside a local recording and choose **Playback > Save Recording Excerpt**. Pick the start and end from bookmarks or file boundaries. The app writes video and audio to a new MKV in the background.
+
 ### Recording format {#recording-formats}
 
 Recordings > Recording Format chooses how recordings are saved:
 
 - Provider quality (copy, MKV): the stream exactly as broadcast, with every audio and subtitle track. Keeps everything the provider sends.
-- Provider quality (copy, MP4): the same picture and sound in an MP4 file, which more devices play, without subtitles and teletext.
+- MP4 (original video, AAC audio) copies the video and encodes all audio tracks as AAC at a target of 192 kbit/s. Subtitles and teletext are omitted. MKA copies all audio tracks in their original encoding.
 - x264 re-encode (MKV or MP4): a smaller re-encoded file. Uses much more processor time.
 - Audio only (MP3 V0, FLAC, WAV, AAC M4A or Opus): the sound only, useful for radio.
 
 ### Scheduled recordings {#scheduled-recordings}
+
+In Scheduled Recordings, **Review Guide Changes** compares upcoming guide bookings with the current guide for the same channel, within six hours of the original start. It shows the old and new times and the padding. Check the programme and any conflicts before confirming. Manual and clock-based recurring recordings keep their own times. For a notice after a successful guide update, enable **Notify me of recording time changes after guide updates**. **Find Another Airing** also offers the same time on another source. When an account has a recording limit, the result shows the number of connections needed and that limit.
+
+In Scheduled Recordings, open a pending recurring recording’s context menu and choose Skip This Occurrence. The confirmation gives the next recording time. For a missed, failed or partial recording, Recover from Channel Archive downloads a separate copy if the programme is still available and the recording connection limit allows it.
 
 To record a programme in the future, choose Schedule Recording on a programme in View EPG, What's on Now or a programme row in the search results. Schedule Recording on a channel opens its guide so you can choose the programme first.
 
@@ -344,9 +385,21 @@ On Windows, Recordings > Prevent Automatic Sleep While Recording is enabled by d
 
 Wake for Scheduled Recordings (Windows) is off by default. When enabled, it requests a wake timer 60 seconds before the next recording's start, including schedule padding. The application must stay open, and Windows power settings and hardware must support wake timers. This cannot start a shut-down computer. Changing or cancelling the schedule updates the timer; exiting removes it.
 
+Recording Conflicts in Scheduled Recordings lists overlaps for one selected entry, including padding. Details include the channel, configured account alias and actual recording window. Edit Times opens the existing timing editor. A conflict confirmation also offers these details and Schedule Anyway. Known account budgets restrict the comparison to that account; unknown budgets show time overlaps without claiming a provider limit.
+
+Choose repeat weekdays in Schedule by Time, or use Scheduled Recordings > Repeat on Weekdays on one pending recording that is not a series rule. Clear every day for a single recording. In Schedule by Time, the first start must fall on a selected day. Later occurrences keep local programme times, including overnight windows and padding; nonexistent clock-change windows are skipped. Keep the application open. Existing recording connection limits still apply.
+
+Choose Find Another Airing from a pending recording’s context menu or from Recording Conflicts. The app searches the next 14 days. A matching episode number identifies the same episode. A title match alone is shown as a possible repeat. Review the time and any conflicts before confirming. Moving one occurrence preserves the rest of the schedule.
+
+In Scheduled Recordings, open an item’s context menu and choose **Pause Recording Rule**. The first and last dates are both included. Recording resumes with the next eligible broadcast. Reopen the rule to remove the pause. To export several upcoming bookings, select them and choose **Export Selected Recordings to Calendar**. The single .ics file includes the recording margins. On normal exit, the app asks before stopping an active recording and finishes writing the files before closing. Before confirming, you can review the first skipped recording and the first one after the pause, when their times are known.
+
+In Scheduled Recordings, press Ctrl+F to filter by title or channel. Use the view selector to show the next seven days, failures and partial recordings, or paused rules. To see everything again, clear the search and choose All.
+
 ### Schedule padding {#schedule-padding}
 
 Programmes rarely start and end exactly on time. Recordings > Schedule Padding sets how many minutes before a programme a scheduled recording starts, and how many minutes after it ends it keeps recording. Manual recordings are not affected. Catch-up downloads use the same minutes: the archive window requested from the provider is widened by them whenever the provider can serve it, and the download is retried when the file arrives shorter than the programme.
+
+In Scheduled Recordings, open the context menu for a pending entry and choose Padding for This Recording. The original programme times are retained. For a recurring recording, select Apply to future occurrences too to change later recordings as well.
 
 ### Shutting down after recordings {#shutdown-after-recordings}
 
@@ -476,9 +529,13 @@ Questions, bug reports and release news:
 - The SerrebiProjects Telegram group: https://t.me/SerrebiProjects
 - Bug reports and suggestions on GitHub: https://github.com/serrebidev/Accessible-IPTV-Client/issues
 
-Help > About shows the version you are running and links to both. When you report a problem, Help > Copy Log and Debug Information gives the details needed to track it down.
+Help > About shows the version you are running and links to both. When you report a problem, Help > Copy Log and Debug Information gives the details needed to track it down. Help > Report an issue on GitHub asks for a title and a description, then opens the GitHub new issue page with both filled in and your version added; sign in and press Create.
+
+If the browser cannot open an issue report, choose **Try Again** or **Copy Report** to keep the title and description.
 
 ## Personal tools {#personal-tools}
+
+In a named favourite list, select an unavailable channel and choose Relink Missing Channel. Search for its replacement and confirm your choice. The entry keeps its position in the list.
 
 Keep the application open for recording schedules, reminders and saved-search alerts. Reminders and search alerts do not wake a sleeping computer. Scheduled recordings can request a wake timer on Windows when the option described under Scheduled recordings is enabled.
 
@@ -489,3 +546,5 @@ Keep the application open for recording schedules, reminders and saved-search al
 - Export Settings now encrypts recording schedules, reminders and search history as well as settings. Media files are not included. Import previews replacement counts and closes the app; reopen it to finish. Finish recordings and downloads first. Past or previously running recordings do not restart. Older backups replace only settings, keeping local schedules and reminders.
 
 View > Notification History retains the latest 200 queued notifications for the current session. Select an entry to read its Details; Refresh updates the list, and Copy Details copies the selected text. Obvious credentials in URLs and credential lines are masked in this history and its copied text. This is not a guarantee that arbitrary messages contain no private information. Clear History asks for confirmation. The history is discarded when the application closes; existing log files are unchanged.
+
+Reminder writes, saved-search history writes and backup encryption/file operations run in the background. Failed writes retain the previously saved data. Invalid reminder or recording-status entries are skipped only after preserving the original file; if preservation fails, writes are blocked. Recording metadata has a bounded read/write size limit; an oversized replacement never overwrites the previous index.
