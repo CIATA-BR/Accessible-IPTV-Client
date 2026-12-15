@@ -1,0 +1,56 @@
+name: Forgejo authentication check
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  authenticate:
+    if: github.repository == 'CIATA-BR/Accessible-IPTV-Client' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: forgejo-auth-check
+    timeout-minutes: 3
+    steps:
+      - name: Verify authenticated access to the IPTV fork without publishing
+        env:
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_IPTV_AUTH_TOKEN }}
+        run: |
+          python3 -I - <<'PY'
+          import base64, json, os, re, sys, urllib.request, urllib.error
+
+          token = os.environ["FORGEJO_TOKEN"]
+          if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
+              sys.exit("Missing or malformed FORGEJO_IPTV_AUTH_TOKEN.")
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirect())
+          host = "https://git.serrebiradio.com"
+          fork = "Cassiqueiro/Accessible-IPTV-Client"
+
+          def get(label, path, auth, mime):
+              req = urllib.request.Request(host + path, headers={"Authorization": auth})
+              try:
+                  with opener.open(req, timeout=20) as res:
+                      if res.headers.get_content_type() != mime:
+                          sys.exit(f"{label}: unexpected response content type.")
+                      return res.read(1048576)
+              except urllib.error.HTTPError as error:
+                  sys.exit(f"{label}: HTTP {error.code}.")
+              except urllib.error.URLError:
+                  sys.exit(f"{label}: network or TLS error.")
+
+          data = json.loads(get("Forgejo API", "/api/v1/repos/" + fork,
+                                "token " + token, "application/json"))
+          if not (data.get("full_name") == fork
+                  and data.get("fork") is True
+                  and (data.get("parent") or {}).get("full_name") == "serrebi/Accessible-IPTV-Client"
+                  and (data.get("permissions") or {}).get("push") is True):
+              sys.exit("Fork, parent, or authenticated write permission did not match.")
+          basic = base64.b64encode(("Cassiqueiro:" + token).encode("ascii")).decode("ascii")
+          advert = get("Forgejo Git HTTPS", "/" + fork + ".git/info/refs?service=git-receive-pack",
+                       "Basic " + basic, "application/x-git-receive-pack-advertisement")
+          if not advert.startswith(b"001f# service=git-receive-pack\n"):
+              sys.exit("Forgejo Git HTTPS: unexpected Git response.")
+          print("Forgejo API and Git HTTPS authenticated. No push or PR was performed.")
+          PY
