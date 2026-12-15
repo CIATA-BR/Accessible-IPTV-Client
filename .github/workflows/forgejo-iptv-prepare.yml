@@ -1,0 +1,89 @@
+name: Prepare reviewed IPTV contribution for Forgejo
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [main]
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: forgejo-prepare-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: >-
+      github.repository == 'CIATA-BR/Accessible-IPTV-Client' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'enviar-ao-truta')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require successful Checks on the exact reviewed SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs" \
+            -f head_sha="$REVIEWED_SHA" -f event=pull_request -F per_page=10 |
+            jq -e --arg sha "$REVIEWED_SHA" '(.workflow_runs | max_by(.id)) |
+              .head_sha == $sha and .event == "pull_request" and .conclusion == "success"' >/dev/null
+      - name: Build a verified bundle without checking out contribution code
+        env:
+          NUMBER: ${{ github.event.pull_request.number }}
+          REVIEWED_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGED_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$NUMBER" =~ ^[1-9][0-9]*$ && "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ && "$MERGED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          root="$RUNNER_TEMP/forgejo-prepare"
+          mkdir "$root"
+          git init --bare "$root/repo.git"
+          cd "$root/repo.git"
+          git fetch --no-tags https://github.com/CIATA-BR/Accessible-IPTV-Client.git \
+            "refs/pull/$NUMBER/head:refs/heads/reviewed" refs/heads/main:refs/heads/github-main
+          [[ "$(git rev-parse refs/heads/reviewed)" == "$REVIEWED_SHA" ]]
+          git merge-base --is-ancestor "$MERGED_SHA" refs/heads/github-main
+          parent="$(git rev-parse "$MERGED_SHA^1")"
+          common="$(git merge-base "$parent" "$REVIEWED_SHA")"
+          if ! git diff --quiet "$common" "$REVIEWED_SHA" -- .github .forgejo .gitmodules .gitattributes; then
+            echo '::error::The reviewed contribution changes CI or Git configuration; do not export it automatically.'
+            exit 1
+          fi
+          git diff --no-ext-diff --no-textconv --binary "$common" "$REVIEWED_SHA" > "$root/reviewed.patch"
+          test -s "$root/reviewed.patch"
+          export GIT_INDEX_FILE="$root/candidate-index"
+          git read-tree "$parent"
+          git apply --cached "$root/reviewed.patch"
+          [[ "$(git write-tree)" == "$(git rev-parse "$MERGED_SHA^{tree}")" ]] || {
+            echo '::error::The reviewed patch does not exactly reproduce the merged tree.'; exit 1;
+          }
+          git fetch --no-tags https://git.serrebiradio.com/serrebi/Accessible-IPTV-Client.git \
+            refs/heads/main:refs/heads/forgejo-main
+          upstream="$(git rev-parse refs/heads/forgejo-main)"
+          git read-tree "$upstream"
+          git apply --cached --check "$root/reviewed.patch"
+          git apply --cached "$root/reviewed.patch"
+          tree="$(git write-tree)"
+          [[ "$tree" != "$(git rev-parse "$upstream^{tree}")" ]]
+          date="$(git show -s --format=%cI "$MERGED_SHA")"
+          candidate="$(GIT_AUTHOR_DATE="$date" GIT_COMMITTER_DATE="$date" \
+            git -c user.name='CIATA' -c user.email='noreply@github.com' commit-tree "$tree" -p "$upstream" \
+            -m "Port CIATA IPTV PR #$NUMBER" -m "Reviewed GitHub commit: $REVIEWED_SHA")"
+          git update-ref refs/heads/candidate "$candidate"
+          git bundle create "$root/candidate.bundle" refs/heads/candidate "^$upstream"
+          git bundle verify "$root/candidate.bundle"
+          printf 'github_pr=%s\nreviewed=%s\nmerged=%s\nforgejo_base=%s\ncandidate=%s\n' \
+            "$NUMBER" "$REVIEWED_SHA" "$MERGED_SHA" "$upstream" "$candidate" > "$root/manifest.txt"
+          printf 'Prepared `%s` from reviewed PR #%s on Forgejo base `%s`. Nothing was published.\n' \
+            "$candidate" "$NUMBER" "$upstream" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: forgejo-iptv-candidate
+          path: |
+            ${{ runner.temp }}/forgejo-prepare/candidate.bundle
+            ${{ runner.temp }}/forgejo-prepare/manifest.txt
+          if-no-files-found: error
+          retention-days: 7
