@@ -1,28 +1,60 @@
 name: Prepare reviewed IPTV contribution for Forgejo
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      merge_sha:
+        description: Full SHA of a reviewed merge on main (prepare only)
+        type: string
+        required: true
 permissions:
   actions: read
   contents: read
+  pull-requests: read
 concurrency:
-  group: forgejo-prepare-${{ github.event.pull_request.number }}
+  group: forgejo-prepare-${{ github.sha }}-${{ inputs.merge_sha || 'push' }}
   cancel-in-progress: false
 jobs:
   prepare:
     if: >-
       github.repository == 'CIATA-BR/Accessible-IPTV-Client' &&
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      contains(github.event.pull_request.labels.*.name, 'enviar-ao-truta')
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (!github.event.forced && !github.event.created && !github.event.deleted))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Require successful Checks on the exact reviewed SHA
+      - name: Match the exact merge to one opted-in pull request
+        id: eligible
         env:
           GH_TOKEN: ${{ github.token }}
-          REVIEWED_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGED_SHA: ${{ inputs.merge_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$MERGED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # Do not treat an ancestor, a source commit or a similarly named fork as the merge.
+          eligible="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$MERGED_SHA/pulls?per_page=100" |
+            jq -cs --arg sha "$MERGED_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              [.[][] | select(.merged_at != null and .merge_commit_sha == $sha and
+                .base.ref == "main" and .base.repo.full_name == $repo)] |
+              if length == 1 and .[0].head.repo.full_name == $repo and
+                any(.[0].labels[]; .name == "enviar-ao-truta")
+              then .[0] else null end
+            ')"
+          if [[ "$eligible" == "null" ]]; then
+            echo 'No unique, opted-in internal PR for this merge. No bundle was prepared.' >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then exit 1; fi
+            exit 0
+          fi
+          number="$(jq -er '.number | select(type == "number" and . > 0 and floor == .)' <<<"$eligible")"
+          reviewed="$(jq -er '.head.sha | select(test("^[0-9a-f]{40}$"))' <<<"$eligible")"
+          printf 'number=%s\nreviewed=%s\nmerged=%s\n' "$number" "$reviewed" "$MERGED_SHA" >> "$GITHUB_OUTPUT"
+      - name: Require successful Checks on the exact reviewed SHA
+        if: steps.eligible.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ steps.eligible.outputs.reviewed }}
         run: |
           set -euo pipefail
           [[ "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -31,10 +63,12 @@ jobs:
             jq -e --arg sha "$REVIEWED_SHA" '(.workflow_runs | max_by(.id)) |
               .head_sha == $sha and .event == "pull_request" and .conclusion == "success"' >/dev/null
       - name: Build a verified bundle without checking out contribution code
+        if: steps.eligible.outputs.number != ''
         env:
-          NUMBER: ${{ github.event.pull_request.number }}
-          REVIEWED_SHA: ${{ github.event.pull_request.head.sha }}
-          MERGED_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          NUMBER: ${{ steps.eligible.outputs.number }}
+          REVIEWED_SHA: ${{ steps.eligible.outputs.reviewed }}
+          MERGED_SHA: ${{ steps.eligible.outputs.merged }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           [[ "$NUMBER" =~ ^[1-9][0-9]*$ && "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ && "$MERGED_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -47,6 +81,10 @@ jobs:
           [[ "$(git rev-parse refs/heads/reviewed)" == "$REVIEWED_SHA" ]]
           git merge-base --is-ancestor "$MERGED_SHA" refs/heads/github-main
           parent="$(git rev-parse "$MERGED_SHA^1")"
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$parent" != "$PUSH_BEFORE" ]]; then
+            echo '::error::Push was not a single PR merge; replay the exact merge with Run workflow.'
+            exit 1
+          fi
           common="$(git merge-base "$parent" "$REVIEWED_SHA")"
           if ! git diff --quiet "$common" "$REVIEWED_SHA" -- .github .forgejo .gitmodules .gitattributes; then
             echo '::error::The reviewed contribution changes CI or Git configuration; do not export it automatically.'
@@ -80,6 +118,7 @@ jobs:
           printf 'Prepared `%s` from reviewed PR #%s on Forgejo base `%s`. Nothing was published.\n' \
             "$candidate" "$NUMBER" "$upstream" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.eligible.outputs.number != ''
         with:
           name: forgejo-iptv-candidate
           path: |
