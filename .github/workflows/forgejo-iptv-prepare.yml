@@ -24,6 +24,11 @@ jobs:
       (!github.event.forced && !github.event.created && !github.event.deleted))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      number: ${{ steps.eligible.outputs.number }}
+      reviewed: ${{ steps.eligible.outputs.reviewed }}
+      upstream: ${{ steps.bundle.outputs.upstream }}
+      candidate: ${{ steps.bundle.outputs.candidate }}
     steps:
       - name: Match the exact merge to one opted-in pull request
         id: eligible
@@ -63,6 +68,7 @@ jobs:
             jq -e --arg sha "$REVIEWED_SHA" '(.workflow_runs | max_by(.id)) |
               .head_sha == $sha and .event == "pull_request" and .conclusion == "success"' >/dev/null
       - name: Build a verified bundle without checking out contribution code
+        id: bundle
         if: steps.eligible.outputs.number != ''
         env:
           NUMBER: ${{ steps.eligible.outputs.number }}
@@ -115,6 +121,7 @@ jobs:
           git bundle verify "$root/candidate.bundle"
           printf 'github_pr=%s\nreviewed=%s\nmerged=%s\nforgejo_base=%s\ncandidate=%s\n' \
             "$NUMBER" "$REVIEWED_SHA" "$MERGED_SHA" "$upstream" "$candidate" > "$root/manifest.txt"
+          printf 'upstream=%s\ncandidate=%s\n' "$upstream" "$candidate" >> "$GITHUB_OUTPUT"
           printf 'Prepared `%s` from reviewed PR #%s on Forgejo base `%s`. Nothing was published.\n' \
             "$candidate" "$NUMBER" "$upstream" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -126,3 +133,104 @@ jobs:
             ${{ runner.temp }}/forgejo-prepare/manifest.txt
           if-no-files-found: error
           retention-days: 7
+  fork:
+    needs: prepare
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'CIATA-BR/Accessible-IPTV-Client' &&
+      github.ref == 'refs/heads/main' &&
+      vars.FORGEJO_IPTV_OUTBOUND_ENABLED == 'true' &&
+      needs.prepare.outputs.number != '' &&
+      needs.prepare.outputs.candidate != ''
+    permissions: {}
+    environment: forgejo-fork-push
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      branch: ${{ steps.push.outputs.branch }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: forgejo-iptv-candidate
+          path: ${{ runner.temp }}/outbound
+      - name: Verify the exact candidate and current upstream base
+        env:
+          NUMBER: ${{ needs.prepare.outputs.number }}
+          REVIEWED_SHA: ${{ needs.prepare.outputs.reviewed }}
+          MERGED_SHA: ${{ github.sha }}
+          FORGEJO_BASE: ${{ needs.prepare.outputs.upstream }}
+          CANDIDATE_SHA: ${{ needs.prepare.outputs.candidate }}
+        run: |
+          set -euo pipefail
+          [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]]
+          for sha in "$REVIEWED_SHA" "$MERGED_SHA" "$FORGEJO_BASE" "$CANDIDATE_SHA"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          done
+          root="$RUNNER_TEMP/outbound"
+          printf 'github_pr=%s\nreviewed=%s\nmerged=%s\nforgejo_base=%s\ncandidate=%s\n' \
+            "$NUMBER" "$REVIEWED_SHA" "$MERGED_SHA" "$FORGEJO_BASE" "$CANDIDATE_SHA" | cmp - "$root/manifest.txt"
+          git init --bare "$root/repo.git"
+          cd "$root/repo.git"
+          git -c http.followRedirects=false fetch --no-tags https://git.serrebiradio.com/serrebi/Accessible-IPTV-Client.git \
+            refs/heads/main:refs/heads/forgejo-main
+          [[ "$(git rev-parse refs/heads/forgejo-main)" == "$FORGEJO_BASE" ]] || {
+            echo '::error::Forgejo main moved after preparation; nothing pushed.'; exit 1;
+          }
+          git bundle verify "$root/candidate.bundle"
+          git -c protocol.file.allow=always fetch --no-tags "$root/candidate.bundle" refs/heads/candidate:refs/heads/candidate
+          [[ "$(git rev-list -1 --parents refs/heads/candidate)" == "$CANDIDATE_SHA $FORGEJO_BASE" ]]
+      - name: Create or verify the contribution branch on the fork
+        id: push
+        env:
+          NUMBER: ${{ needs.prepare.outputs.number }}
+          FORGEJO_BASE: ${{ needs.prepare.outputs.upstream }}
+          CANDIDATE_SHA: ${{ needs.prepare.outputs.candidate }}
+          FORK_TOKEN: ${{ secrets.FORGEJO_IPTV_FORK_TOKEN }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          [[ "$NUMBER" =~ ^[1-9][0-9]*$ && "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ && "$FORGEJO_BASE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$FORK_TOKEN" =~ ^[A-Za-z0-9_-]{32,128}$ ]] || {
+            echo '::error::Missing or malformed protected FORGEJO_IPTV_FORK_TOKEN.'; exit 1;
+          }
+          host=https://git.serrebiradio.com
+          fork="$host/Cassiqueiro/Accessible-IPTV-Client.git"
+          upstream="$host/serrebi/Accessible-IPTV-Client.git"
+          branch="ciata/github-pr-$NUMBER"
+          ref="refs/heads/$branch"
+          cd "$RUNNER_TEMP/outbound/repo.git"
+          [[ "$(git rev-list -1 --parents refs/heads/candidate)" == "$CANDIDATE_SHA $FORGEJO_BASE" ]]
+          [[ "$(git -c http.followRedirects=false ls-remote --exit-code "$upstream" refs/heads/main)" == "$FORGEJO_BASE"$'\trefs/heads/main' ]] || {
+            echo '::error::Forgejo main changed; nothing pushed.'; exit 1;
+          }
+          basic="$(printf 'Cassiqueiro:%s' "$FORK_TOKEN" | base64 -w0)"
+          echo "::add-mask::$basic"
+          export CIATA_FORK_AUTH="Authorization: Basic $basic"
+          unset FORK_TOKEN basic
+          git_fork() {
+            git --config-env="http.$host/.extraHeader=CIATA_FORK_AUTH" \
+              -c credential.helper= -c http.followRedirects=false "$@"
+          }
+          existing="$(git_fork ls-remote "$fork" "$ref")"
+          if [[ -z "$existing" ]]; then
+            # Empty lease means create only; never update or delete an existing branch.
+            git_fork -c core.hooksPath=/dev/null push --force-with-lease="$ref:" "$fork" "refs/heads/candidate:$ref"
+          elif [[ "$existing" != "$CANDIDATE_SHA"$'\t'"$ref" ]]; then
+            echo '::error::The fork branch already points to a different commit; nothing overwritten.'
+            exit 1
+          fi
+          [[ "$(git_fork ls-remote --exit-code "$fork" "$ref")" == "$CANDIDATE_SHA"$'\t'"$ref" ]]
+          printf 'branch=%s\n' "$branch" >> "$GITHUB_OUTPUT"
+          printf 'Verified fork branch `%s` at `%s`.\n' "$branch" "$CANDIDATE_SHA" >> "$GITHUB_STEP_SUMMARY"
+  submit:
+    needs: [prepare, fork]
+    if: github.event_name == 'push' && needs.fork.result == 'success'
+    permissions: {}
+    uses: ./.github/workflows/forgejo-iptv-pr.yml
+    with:
+      source_branch: ${{ needs.fork.outputs.branch }}
+      source_sha: ${{ needs.prepare.outputs.candidate }}
+      source_base: ${{ needs.prepare.outputs.upstream }}
+      origin_pr: ${{ needs.prepare.outputs.number }}
+      publish: true
+      title: "CIATA IPTV contribution from GitHub PR #${{ needs.prepare.outputs.number }}"
