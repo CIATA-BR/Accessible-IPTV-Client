@@ -1,0 +1,154 @@
+name: Forgejo IPTV pull request
+on:
+  workflow_dispatch:
+    inputs:
+      source_branch:
+        description: Reviewed branch already pushed to the Cassiqueiro fork
+        required: true
+        type: string
+      source_sha:
+        description: Full reviewed fork commit SHA
+        required: true
+        type: string
+      publish:
+        description: Open PR for real (preview by default)
+        default: false
+        type: boolean
+      title:
+        description: Title for a new PR (required to publish)
+        type: string
+permissions: {}
+concurrency:
+  group: iptv-forgejo-pr-submission
+  cancel-in-progress: false
+jobs:
+  submit:
+    if: github.repository == 'CIATA-BR/Accessible-IPTV-Client' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ inputs.publish && 'forgejo-pr-publish' || 'forgejo-pr-preview' }}
+    steps:
+      - name: Check fork tip and existing pull requests
+        env:
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PUBLISH: ${{ inputs.publish }}
+          PR_TITLE: ${{ inputs.title }}
+          FORGEJO_TOKEN: ${{ inputs.publish && secrets.FORGEJO_IPTV_PR_TOKEN || '' }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          import urllib.error
+          import urllib.request
+          
+          HOST = "https://git.serrebiradio.com"
+          FORK = "Cassiqueiro/Accessible-IPTV-Client"
+          UPSTREAM = "serrebi/Accessible-IPTV-Client"
+          PULLS = "/api/v1/repos/" + UPSTREAM + "/pulls"
+          BRANCH = os.environ["SOURCE_BRANCH"]
+          SHA = os.environ["SOURCE_SHA"]
+          PUBLISH = os.environ["PUBLISH"] == "true"
+          
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          
+          opener = urllib.request.build_opener(NoRedirect())
+          
+          def request(label, path, token="", payload=None):
+              headers = {"Accept": "application/json"}
+              if token:
+                  headers["Authorization"] = "token " + token
+              if payload is not None:
+                  headers["Content-Type"] = "application/json"
+              body = None if payload is None else json.dumps(payload).encode()
+              req = urllib.request.Request(HOST + path, data=body, headers=headers)
+              try:
+                  with opener.open(req, timeout=20) as response:
+                      if response.headers.get_content_type() != "application/json":
+                          sys.exit(f"{label}: unexpected content type.")
+                      return json.loads(response.read(4 * 1024 * 1024))
+              except urllib.error.HTTPError as error:
+                  sys.exit(f"{label}: HTTP {error.code}. After any POST error, run preview before retrying.")
+              except (urllib.error.URLError, ValueError, TimeoutError):
+                  sys.exit(f"{label}: network or response error. After any POST error, run preview before retrying.")
+          
+          def verify_tip():
+              ref = "refs/heads/" + BRANCH
+              result = subprocess.run(
+                  ["git", "ls-remote", "--exit-code", HOST + "/" + FORK + ".git", ref],
+                  check=False, capture_output=True, text=True, timeout=25,
+                  env={**{k: v for k, v in os.environ.items() if k != "FORGEJO_TOKEN"}, "GIT_TERMINAL_PROMPT": "0"},
+              )
+              if result.returncode or result.stdout.splitlines() != [f"{SHA}\t{ref}"]:
+                  sys.exit("Fork branch is missing or no longer matches the approved SHA.")
+          
+          def existing_pr():
+              for page in range(1, 21):
+                  records = request("List upstream PRs", f"{PULLS}?state=all&limit=50&page={page}")
+                  if not isinstance(records, list):
+                      sys.exit("Unexpected pull request list.")
+                  for pr in records:
+                      head = pr.get("head") or {}
+                      source = head.get("repo") or {}
+                      if (pr.get("base") or {}).get("ref") != "main":
+                          continue
+                      if head.get("sha") == SHA or (source.get("full_name") == FORK and head.get("ref") == BRANCH):
+                          return pr
+                  if not records:
+                      return None
+              sys.exit("PR scan did not finish. No submission attempted.")
+          
+          def report(pr, label):
+              head = pr.get("head") or {}
+              base = pr.get("base") or {}
+              if (pr.get("state") != "open" or head.get("sha") != SHA
+                      or head.get("ref") != BRANCH or (head.get("repo") or {}).get("full_name") != FORK
+                      or base.get("ref") != "main"):
+                  sys.exit("A matching PR is closed or points to a different branch or SHA. No further change made.")
+              number = pr.get("number")
+              if type(number) is not int or number < 1:
+                  sys.exit("Invalid PR number.")
+              result = f"{label}: {HOST}/{UPSTREAM}/pulls/{number}"
+              print(result)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                  summary.write(result + "\n")
+          
+          def main():
+              if not re.fullmatch(r"ciata/[A-Za-z0-9][A-Za-z0-9_-]{0,78}", BRANCH):
+                  sys.exit("Expected a ciata/* contribution branch.")
+              if not re.fullmatch(r"[0-9a-f]{40}", SHA):
+                  sys.exit("Expected a full, reviewed commit SHA.")
+              verify_tip()
+              existing = existing_pr()
+              if existing is not None:
+                  report(existing, "Existing PR; no submission")
+                  return
+              if not PUBLISH:
+                  print("Preview: verified fork branch and no existing PR. Nothing submitted.")
+                  return
+              title = os.environ["PR_TITLE"].strip()
+              if not title or len(title) > 120 or not title.isprintable():
+                  sys.exit("Supply a one-line PR title (up to 120 characters).")
+              token = os.environ["FORGEJO_TOKEN"]
+              if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
+                  sys.exit("Missing or malformed protected FORGEJO_IPTV_PR_TOKEN.")
+              verify_tip()
+              submitted = request("Create upstream PR", PULLS, token, {
+                  "base": "main",
+                  "head": "Cassiqueiro:" + BRANCH,
+                  "title": title,
+                  "body": "Reviewed CIATA fork commit: `" + SHA + "`.",
+              })
+              number = submitted.get("number")
+              if type(number) is not int or number < 1:
+                  sys.exit("POST returned no PR number. Check preview before retrying.")
+              report(request("Verify created PR", f"{PULLS}/{number}"), "Created PR")
+          
+          if __name__ == "__main__":
+              main()
+          PY
